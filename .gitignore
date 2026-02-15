@@ -144,6 +144,3 @@ prometheus_data/
 
 # Grafana
 grafana_data/
-
-# Other
-makefile
