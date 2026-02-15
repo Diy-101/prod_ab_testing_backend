@@ -1,3 +1,5 @@
+.PHONY: help install dev test lint format clean docker-build docker-up docker-down docker-logs
+
 # Цвета для вывода
 BLUE=\033[0;34m
 GREEN=\033[0;32m
