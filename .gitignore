@@ -144,3 +144,6 @@ prometheus_data/
 
 # Grafana
 grafana_data/
+
+# Antigravity files
+.agent/rules
