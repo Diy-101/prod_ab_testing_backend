@@ -1,0 +1,146 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+pip-wheel-metadata/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# Virtual environments
+venv/
+env/
+ENV/
+.venv
+.env
+
+# VSCode
+.vscode/
+*.code-workspace
+
+# Testing
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.nox/
+coverage.xml
+*.cover
+.hypothesis/
+.mypy_cache/
+.dmypy.json
+dmypy.json
+.ruff_cache/
+
+# Environment variables
+.env
+.env.*
+!.env.example
+*.local
+
+# Database
+*.db
+*.sqlite3
+*.sql.gz
+pgdata/
+postgres_data/
+
+# Docker
+docker-compose.override.yml
+.dockerignore
+
+# Logs
+*.log
+logs/
+*.out
+
+# Temporary files
+tmp/
+temp/
+*.tmp
+*.bak
+*.cache
+
+# Celery
+celerybeat-schedule
+celerybeat.pid
+
+# Redis
+dump.rdb
+
+# Backups
+*.backup
+backup/
+
+# Local configuration
+local_settings.py
+local_config.yaml
+
+# Secrets
+secrets/
+*.key
+*.pem
+*.cert
+credentials.json
+
+# Data files
+data/
+*.csv
+*.json.gz
+*.parquet
+
+# Reports
+reports/
+*.pdf
+*.xlsx
+
+# IDEs and editors
+.vscode/settings.json
+.vscode/launch.json
+
+# Generated files
+generated/
+output/
+
+# Package manager
+poetry.lock
+Pipfile.lock
+
+# mypy
+.mypy_cache/
+.dmypy.json
+dmypy.json
+
+# Ruff
+.ruff_cache/
+
+# Archives
+*.zip
+*.tar.gz
+*.rar
+
+# Migrations tracking
+migrations/versions/*.py
+
+# Prometheus data
+prometheus_data/
+
+# Grafana
+grafana_data/
