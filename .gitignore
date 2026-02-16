@@ -33,6 +33,7 @@ ENV/
 # VSCode
 .vscode/
 *.code-workspace
+.DS_Store
 
 # Testing
 .pytest_cache/
