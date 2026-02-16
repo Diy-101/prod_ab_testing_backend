@@ -2,17 +2,19 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from app.api.v1 import flags
+from app.api import main_router
 from app.core.clickhouse import close_clickhouse, init_clickhouse
 from app.core.db import engine
+from app.core.exceptions import register_exception_handlers
 from app.core.init_db import init_db
 
 
 @asynccontextmanager
-async def lifespan(_app: FastAPI):
+async def lifespan(app: FastAPI):
     # Startup
     await init_db(engine)
     await init_clickhouse()
+    register_exception_handlers(app)
     yield
     # Shutdown
     await close_clickhouse()
@@ -20,7 +22,7 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(title="A/B_app", lifespan=lifespan)
 
-app.include_router(flags.router)
+app.include_router(main_router)
 
 
 @app.get("/")
