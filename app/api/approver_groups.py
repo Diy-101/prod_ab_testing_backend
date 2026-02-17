@@ -1,0 +1,99 @@
+"""API endpoints для управления группами аппруверов."""
+
+from fastapi import APIRouter, Depends
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.db import get_db
+from app.core.dependencies import get_current_active_admin
+from app.core.exceptions import ApiHTTPException, ErrorCode
+from app.models.user import User
+from app.repositories.approver_group import ApproverGroupRepository
+from app.schemas.approver_group import (
+    ApproverGroupCreate,
+    ApproverGroupResponse,
+    ApproverGroupUpdate,
+)
+
+router = APIRouter(prefix="/approver-groups", tags=["Approver Groups"])
+
+
+@router.post("", response_model=ApproverGroupResponse)
+async def create_approver_group(
+    group_data: ApproverGroupCreate,
+    _: User = Depends(get_current_active_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Создать группу аппруверов
+
+    Требуется роль: ADMIN
+    """
+    from app.models.approver_group import ApproverGroup
+
+    group_repo = ApproverGroupRepository(db)
+
+    # Проверка на существование группы для этого экспериментатора
+    existing = await group_repo.get_by_experimenter_id(group_data.experimenter_id)
+    if existing:
+        raise ApiHTTPException(
+            status_code=400,
+            code=ErrorCode.APPROVER_GROUP_ALREADY_EXISTS,
+            message=f"Группа аппруверов для экспериментатора {group_data.experimenter_id} уже существует",
+        )
+
+    group = ApproverGroup(
+        experimenter_id=group_data.experimenter_id,
+        approver_ids=group_data.approver_ids,
+        min_approvals_required=group_data.min_approvals_required,
+    )
+
+    created_group = await group_repo.create(group)
+    return created_group
+
+
+@router.get("/{experimenter_id}", response_model=ApproverGroupResponse)
+async def get_approver_group(
+    experimenter_id: str,
+    db: AsyncSession = Depends(get_db),
+):
+    """Получить группу аппруверов для экспериментатора"""
+    group_repo = ApproverGroupRepository(db)
+    group = await group_repo.get_by_experimenter_id(experimenter_id)
+
+    if not group:
+        raise ApiHTTPException(
+            status_code=404,
+            code=ErrorCode.APPROVER_GROUP_NOT_FOUND,
+            message=f"Группа аппруверов для экспериментатора {experimenter_id} не найдена",
+        )
+
+    return group
+
+
+@router.patch("/{group_id}", response_model=ApproverGroupResponse)
+async def update_approver_group(
+    group_id: str,
+    group_data: ApproverGroupUpdate,
+    _: User = Depends(get_current_active_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Обновить группу аппруверов
+
+    Требуется роль: ADMIN
+    """
+    group_repo = ApproverGroupRepository(db)
+    group = await group_repo.get(group_id)
+
+    if not group:
+        raise ApiHTTPException(
+            status_code=404,
+            code=ErrorCode.APPROVER_GROUP_NOT_FOUND,
+            message=f"Группа аппруверов с ID {group_id} не найдена",
+        )
+
+    if group_data.approver_ids is not None:
+        group.approver_ids = group_data.approver_ids
+    if group_data.min_approvals_required is not None:
+        group.min_approvals_required = group_data.min_approvals_required
+
+    updated_group = await group_repo.update(group)
+    return updated_group
