@@ -1,7 +1,7 @@
 """Интеграционные тесты для эндпоинтов API /flags."""
 
 import pytest
-from fastapi.testclient import TestClient
+from httpx import AsyncClient
 
 from app.models.feature_flag import FeatureFlag
 
@@ -11,9 +11,9 @@ pytestmark = pytest.mark.integration
 class TestCreateFlagAPI:
     """Тесты для эндпоинта POST /flags."""
 
-    def test_create_flag_api(
+    async def test_create_flag_api(
         self,
-        test_client: TestClient,
+        test_client: AsyncClient,
     ) -> None:
         """Проверка успешного создания флага через API."""
         flag_data = {
@@ -22,7 +22,7 @@ class TestCreateFlagAPI:
             "description": "New feature flag",
         }
 
-        response = test_client.post("/flags", json=flag_data)
+        response = await test_client.post("/flags", json=flag_data)
 
         assert response.status_code == 201
         data = response.json()
@@ -33,9 +33,9 @@ class TestCreateFlagAPI:
         assert "created_at" in data
         assert "updated_at" in data
 
-    def test_create_flag_duplicate_key_api(
+    async def test_create_flag_duplicate_key_api(
         self,
-        test_client: TestClient,
+        test_client: AsyncClient,
         created_flag: FeatureFlag,
     ) -> None:
         """Проверка ошибки 400 для дублирующегося ключа."""
@@ -44,15 +44,15 @@ class TestCreateFlagAPI:
             "default_value": "false",
         }
 
-        response = test_client.post("/flags", json=flag_data)
+        response = await test_client.post("/flags", json=flag_data)
 
         assert response.status_code == 400
         data = response.json()
         assert data["code"] == "FLAG_KEY_ALREADY_EXISTS"
 
-    def test_create_flag_invalid_key_format(
+    async def test_create_flag_invalid_key_format(
         self,
-        test_client: TestClient,
+        test_client: AsyncClient,
     ) -> None:
         """Проверка ошибки валидации при неверном формате ключа."""
         flag_data = {
@@ -60,7 +60,7 @@ class TestCreateFlagAPI:
             "default_value": "true",
         }
 
-        response = test_client.post("/flags", json=flag_data)
+        response = await test_client.post("/flags", json=flag_data)
 
         assert response.status_code == 422  # Ошибка валидации
 
@@ -68,9 +68,9 @@ class TestCreateFlagAPI:
 class TestListFlagsAPI:
     """Тесты для эндпоинта GET /flags."""
 
-    def test_list_flags_api(
+    async def test_list_flags_api(
         self,
-        test_client: TestClient,
+        test_client: AsyncClient,
         created_flag: FeatureFlag,
     ) -> None:
         """Проверка получения списка всех флагов."""
@@ -79,9 +79,9 @@ class TestListFlagsAPI:
             "key": "another_feature",
             "default_value": "false",
         }
-        test_client.post("/flags", json=another_flag)
+        await test_client.post("/flags", json=another_flag)
 
-        response = test_client.get("/flags")
+        response = await test_client.get("/flags")
 
         assert response.status_code == 200
         data = response.json()
@@ -89,12 +89,12 @@ class TestListFlagsAPI:
         assert any(f["key"] == created_flag.key for f in data)
         assert any(f["key"] == "another_feature" for f in data)
 
-    def test_list_flags_empty(
+    async def test_list_flags_empty(
         self,
-        test_client: TestClient,
+        test_client: AsyncClient,
     ) -> None:
         """Проверка пустого списка, когда флаги отсутствуют."""
-        response = test_client.get("/flags")
+        response = await test_client.get("/flags")
 
         assert response.status_code == 200
         data = response.json()
@@ -104,13 +104,13 @@ class TestListFlagsAPI:
 class TestGetFlagAPI:
     """Тесты для эндпоинта GET /flags/{flag_id}."""
 
-    def test_get_flag_api(
+    async def test_get_flag_api(
         self,
-        test_client: TestClient,
+        test_client: AsyncClient,
         created_flag: FeatureFlag,
     ) -> None:
         """Проверка получения одного флага по ID."""
-        response = test_client.get(f"/flags/{created_flag.id}")
+        response = await test_client.get(f"/flags/{created_flag.id}")
 
         assert response.status_code == 200
         data = response.json()
@@ -118,12 +118,12 @@ class TestGetFlagAPI:
         assert data["key"] == created_flag.key
         assert data["default_value"] == created_flag.default_value
 
-    def test_get_flag_not_found_api(
+    async def test_get_flag_not_found_api(
         self,
-        test_client: TestClient,
+        test_client: AsyncClient,
     ) -> None:
         """Проверка ошибки 404 для несуществующего флага."""
-        response = test_client.get("/flags/non_existent_id")
+        response = await test_client.get("/flags/non_existent_id")
 
         assert response.status_code == 404
         data = response.json()
@@ -133,9 +133,9 @@ class TestGetFlagAPI:
 class TestUpdateFlagAPI:
     """Тесты для эндпоинта PATCH /flags/{flag_id}."""
 
-    def test_update_flag_api(
+    async def test_update_flag_api(
         self,
-        test_client: TestClient,
+        test_client: AsyncClient,
         created_flag: FeatureFlag,
     ) -> None:
         """Проверка успешного обновления флага."""
@@ -144,7 +144,7 @@ class TestUpdateFlagAPI:
             "description": "Updated via API",
         }
 
-        response = test_client.patch(f"/flags/{created_flag.id}", json=update_data)
+        response = await test_client.patch(f"/flags/{created_flag.id}", json=update_data)
 
         assert response.status_code == 200
         data = response.json()
@@ -152,29 +152,29 @@ class TestUpdateFlagAPI:
         assert data["default_value"] == "false"
         assert data["description"] == "Updated via API"
 
-    def test_update_flag_partial_api(
+    async def test_update_flag_partial_api(
         self,
-        test_client: TestClient,
+        test_client: AsyncClient,
         created_flag: FeatureFlag,
     ) -> None:
         """Проверка частичного обновления флага."""
         update_data = {"default_value": "false"}
 
-        response = test_client.patch(f"/flags/{created_flag.id}", json=update_data)
+        response = await test_client.patch(f"/flags/{created_flag.id}", json=update_data)
 
         assert response.status_code == 200
         data = response.json()
         assert data["default_value"] == "false"
         assert data["description"] == created_flag.description
 
-    def test_update_flag_not_found_api(
+    async def test_update_flag_not_found_api(
         self,
-        test_client: TestClient,
+        test_client: AsyncClient,
     ) -> None:
         """Проверка ошибки 404 для несуществующего флага."""
         update_data = {"default_value": "false"}
 
-        response = test_client.patch("/flags/non_existent_id", json=update_data)
+        response = await test_client.patch("/flags/non_existent_id", json=update_data)
 
         assert response.status_code == 404
         data = response.json()
@@ -184,26 +184,26 @@ class TestUpdateFlagAPI:
 class TestDeleteFlagAPI:
     """Тесты для эндпоинта DELETE /flags/{flag_id}."""
 
-    def test_delete_flag_api(
+    async def test_delete_flag_api(
         self,
-        test_client: TestClient,
+        test_client: AsyncClient,
         created_flag: FeatureFlag,
     ) -> None:
         """Проверка успешного удаления флага."""
-        response = test_client.delete(f"/flags/{created_flag.id}")
+        response = await test_client.delete(f"/flags/{created_flag.id}")
 
         assert response.status_code == 204
 
         # Проверяем, что флаг удален
-        get_response = test_client.get(f"/flags/{created_flag.id}")
+        get_response = await test_client.get(f"/flags/{created_flag.id}")
         assert get_response.status_code == 404
 
-    def test_delete_flag_not_found_api(
+    async def test_delete_flag_not_found_api(
         self,
-        test_client: TestClient,
+        test_client: AsyncClient,
     ) -> None:
         """Проверка ошибки 404 для несуществующего флага."""
-        response = test_client.delete("/flags/non_existent_id")
+        response = await test_client.delete("/flags/non_existent_id")
 
         assert response.status_code == 404
         data = response.json()
