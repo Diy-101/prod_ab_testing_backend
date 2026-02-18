@@ -47,6 +47,7 @@ class Experiment(Base):
     started_at: Mapped[datetime | None] = mapped_column(nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(nullable=True)
 
+    # Relationships
     variants: Mapped[list["Variant"]] = relationship(
         "Variant", back_populates="experiment", cascade="all, delete-orphan"
     )
@@ -65,4 +66,5 @@ class Variant(Base):
 
     created_at: Mapped[datetime] = mapped_column(default=datetime.utcnow, nullable=False)
 
+    # Relationships
     experiment: Mapped["Experiment"] = relationship("Experiment", back_populates="variants")
