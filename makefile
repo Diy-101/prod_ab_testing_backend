@@ -19,8 +19,12 @@ dev: ## Запустить в режиме разработки (локальн�
 	uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 
 test: ## Запустить тесты
+	@echo "$(BLUE)Поднимаю тестовую БД...$(NC)"
+	docker compose up test-db -d --wait
 	@echo "$(BLUE)Запускаю тесты...$(NC)"
 	pytest tests/ -v
+	@echo "$(BLUE)Останавливаю тестовую БД...$(NC)"
+	docker compose stop test-db
 
 lint: ## Проверить код линтером
 	@echo "$(BLUE)Проверяю код с помощью ruff...$(NC)"
