@@ -1,15 +1,12 @@
-"""Общие фикстуры для всех тестов."""
-
-from collections.abc import AsyncGenerator, Generator
+from collections.abc import AsyncGenerator
 from unittest.mock import AsyncMock, patch
 
 import pytest
 from fastapi import FastAPI
-from fastapi.testclient import TestClient
-from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.api import main_router
+from app.core.base import Base
 from app.core.db import get_db
 from app.core.dependencies import get_current_user
 from app.core.exceptions import register_exception_handlers
@@ -18,8 +15,7 @@ from app.models.user import UserRole
 from app.schemas.feature_flag import FeatureFlagCreate
 from app.services.decision_service import DecisionService
 
-# URL тестовой базы данных (SQLite в памяти)
-TEST_DATABASE_URL = "sqlite+aiosqlite:///:memory:"
+TEST_DATABASE_URL = "postgresql+asyncpg://postgres:postgres@localhost:5433/lotty_test"
 
 
 @pytest.fixture(scope="function")
@@ -29,26 +25,11 @@ async def async_db_session() -> AsyncGenerator[AsyncSession, None]:
     engine = create_async_engine(
         TEST_DATABASE_URL,
         echo=False,
-        connect_args={"check_same_thread": False},
     )
 
-    # Создаем таблицу FeatureFlag вручную (чтобы не грузить все таблицы через Base.metadata)
+    # Создаём все таблицы через Base.metadata
     async with engine.begin() as conn:
-        await conn.execute(
-            text(
-                """
-            CREATE TABLE feature_flags (
-                id TEXT PRIMARY KEY,
-                key TEXT NOT NULL UNIQUE,
-                default_value TEXT NOT NULL,
-                description TEXT,
-                created_at TIMESTAMP NOT NULL,
-                updated_at TIMESTAMP NOT NULL
-            )
-        """
-            )
-        )
-        await conn.execute(text("CREATE INDEX ix_feature_flags_key ON feature_flags (key)"))
+        await conn.run_sync(Base.metadata.create_all)
 
     # Создаем фабрику сессий
     async_session_maker = async_sessionmaker(
@@ -63,7 +44,7 @@ async def async_db_session() -> AsyncGenerator[AsyncSession, None]:
 
     # Очистка: удаляем таблицу
     async with engine.begin() as conn:
-        await conn.execute(text("DROP TABLE IF EXISTS feature_flags"))
+        await conn.run_sync(Base.metadata.drop_all)
 
     await engine.dispose()
 
@@ -104,9 +85,11 @@ def service():
         return DecisionService(db)
 
 
-@pytest.fixture(scope="function")
-def test_client(async_db_session: AsyncSession) -> Generator[TestClient, None, None]:
-    """Создать тестовый клиент с переопределениями зависимостей БД и авторизации."""
+@pytest.fixture
+async def test_client(async_db_session: AsyncSession) -> AsyncGenerator:
+    """Создать async тестовый клиент с переопределениями зависимостей БД и авторизации."""
+    from httpx import ASGITransport, AsyncClient
+
     test_app = FastAPI(title="A/B_app_test")
     register_exception_handlers(test_app)
     test_app.include_router(main_router)
@@ -123,7 +106,10 @@ def test_client(async_db_session: AsyncSession) -> Generator[TestClient, None, N
     test_app.dependency_overrides[get_db] = override_get_db
     test_app.dependency_overrides[get_current_user] = override_get_current_user
 
-    with TestClient(test_app) as client:
+    async with AsyncClient(
+        transport=ASGITransport(app=test_app),
+        base_url="http://test",
+    ) as client:
         yield client
 
     test_app.dependency_overrides.clear()
