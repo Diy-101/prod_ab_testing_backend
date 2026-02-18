@@ -1,5 +1,7 @@
 from pydantic import BaseModel
 
+from app.core.exceptions import FlagError
+
 
 class DecideRequest(BaseModel):
     subject_id: str
@@ -16,3 +18,4 @@ class FlagDecision(BaseModel):
 
 class DecideResponse(BaseModel):
     decisions: dict[str, FlagDecision]
+    errors: dict[str, FlagError] = {}
