@@ -137,6 +137,9 @@ class ValidationError(BaseModel):
     path: str = Field(description="Путь запроса, на котором произошла ошибка")
     fieldErrors: list[FieldError]
 
+class FlagError(BaseModel):
+    flag_key: str
+    error: ErrorCode
 
 # Exception Handlers
 
