@@ -1,6 +1,7 @@
 """Общие фикстуры для всех тестов."""
 
 from collections.abc import AsyncGenerator, Generator
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from fastapi import FastAPI
@@ -15,6 +16,7 @@ from app.core.exceptions import register_exception_handlers
 from app.models.feature_flag import FeatureFlag
 from app.models.user import UserRole
 from app.schemas.feature_flag import FeatureFlagCreate
+from app.services.decision_service import DecisionService
 
 # URL тестовой базы данных (SQLite в памяти)
 TEST_DATABASE_URL = "sqlite+aiosqlite:///:memory:"
@@ -89,6 +91,17 @@ async def created_flag(
     await async_db_session.commit()
     await async_db_session.refresh(flag)
     return flag
+
+
+@pytest.fixture
+def service():
+    db = AsyncMock()
+    with (
+        patch("app.services.decision_service.FeatureFlagRepository"),
+        patch("app.services.decision_service.ExperimentRepository"),
+        patch("app.services.decision_service.DecisionRepository"),
+    ):
+        return DecisionService(db)
 
 
 @pytest.fixture(scope="function")
