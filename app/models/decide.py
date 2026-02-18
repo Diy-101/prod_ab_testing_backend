@@ -6,8 +6,8 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.core.base import Base
 
 
-class Decide(Base):
-    __tablename__ = "decide"
+class Decision(Base):
+    __tablename__ = "decisions"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     user_id: Mapped[str] = mapped_column(String(36), nullable=False)
