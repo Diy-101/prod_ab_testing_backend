@@ -1,10 +1,14 @@
 from datetime import datetime
 from enum import StrEnum
+from typing import TYPE_CHECKING
 
 from sqlalchemy import Boolean, Enum, ForeignKey, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.base import Base
+
+if TYPE_CHECKING:
+    from app.models.approver_group import ApproverGroup
 
 
 class UserRole(StrEnum):
@@ -39,4 +43,7 @@ class User(Base):
     # Relationships
     created_by: Mapped["User | None"] = relationship(
         "User", remote_side="User.id", foreign_keys=[created_by_id]
+    )
+    approver_groups: Mapped[list["ApproverGroup"]] = relationship(
+        "ApproverGroup", secondary="ApproverGroupToUser", back_populates="approvers"
     )

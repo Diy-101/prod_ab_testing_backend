@@ -6,6 +6,7 @@ from sqlalchemy import JSON, Enum, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.base import Base
+from app.models import ApproverGroup
 
 if TYPE_CHECKING:
     from app.models.user import User
@@ -46,12 +47,17 @@ class Experiment(Base):
     )
     started_at: Mapped[datetime | None] = mapped_column(nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(nullable=True)
-
+    approver_group_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("approver_groups.id"), nullable=False, index=True
+    )
     # Relationships
     variants: Mapped[list["Variant"]] = relationship(
         "Variant", back_populates="experiment", cascade="all, delete-orphan"
     )
     created_by: Mapped["User"] = relationship("User", foreign_keys=[created_by_id])
+    approver_group: Mapped["ApproverGroup"] = relationship(
+        "ApproverGroup", foreign_keys=[approver_group_id], back_populates="experiment"
+    )
 
 
 class Variant(Base):
