@@ -131,8 +131,8 @@ class ExperimentService:
         experiment.variants = variants
 
         # Сохраняем в транзакции
-        saved = await self.experiment_repo.create(experiment)
-        return saved
+        await self.experiment_repo.create(experiment)
+        return await self.get_experiment(experiment.id)
 
     async def get_experiment(self, experiment_id: str) -> Experiment:
         """Получить эксперимент по ID.
@@ -202,7 +202,7 @@ class ExperimentService:
         if updated:
             experiment = await self.experiment_repo.update(experiment)
 
-        return experiment
+        return await self.get_experiment(experiment.id)
 
     async def submit_for_review(self, experiment_id: str, experimenter_id: str) -> None:
         """Отправить эксперимент на ревью (из DRAFT в PENDING_APPROVAL).
