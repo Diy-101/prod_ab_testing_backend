@@ -11,7 +11,7 @@ from app.core.db import get_db
 from app.core.dependencies import get_current_user
 from app.core.exceptions import register_exception_handlers
 from app.models.feature_flag import FeatureFlag
-from app.models.user import UserRole
+from app.models.user import User, UserRole
 from app.schemas.feature_flag import FeatureFlagCreate
 from app.services.decision_service import DecisionService
 
@@ -60,6 +60,21 @@ def sample_flag_data() -> FeatureFlagCreate:
 
 
 @pytest.fixture
+async def create_admin(async_db_session: AsyncSession) -> User:
+
+    user = User(
+        email="fjoewoj@feoi.ru",
+        hashed_password="hashed_password",
+        role=UserRole.ADMIN,
+    )
+
+    async_db_session.add(user)
+    await async_db_session.commit()
+    await async_db_session.refresh(user)
+    return user
+
+
+@pytest.fixture
 async def created_flag(
     async_db_session: AsyncSession,
     sample_flag_data: FeatureFlagCreate,
@@ -86,7 +101,7 @@ def service():
 
 
 @pytest.fixture
-async def test_client(async_db_session: AsyncSession) -> AsyncGenerator:
+async def test_client(async_db_session: AsyncSession, create_admin: User) -> AsyncGenerator:
     """Создать async тестовый клиент с переопределениями зависимостей БД и авторизации."""
     from httpx import ASGITransport, AsyncClient
 
@@ -97,11 +112,8 @@ async def test_client(async_db_session: AsyncSession) -> AsyncGenerator:
     async def override_get_db() -> AsyncGenerator[AsyncSession, None]:
         yield async_db_session
 
-    class TestAdminUser:
-        role = UserRole.ADMIN
-
-    async def override_get_current_user() -> TestAdminUser:
-        return TestAdminUser()
+    async def override_get_current_user() -> User:
+        return create_admin
 
     test_app.dependency_overrides[get_db] = override_get_db
     test_app.dependency_overrides[get_current_user] = override_get_current_user
