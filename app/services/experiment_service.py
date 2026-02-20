@@ -148,3 +148,27 @@ class ExperimentService:
             experiment = await self.experiment_repo.update(experiment)
 
         return experiment
+
+    async def submit_for_review(self, experiment_id: str, experimenter_id: str) -> None:
+        """Отправить эксперимент на ревью (DRAFT -> PENDING_APPROVAL)."""
+        experiment = await self.get_experiment(experiment_id)
+
+        # Проверяем, что есть минимум 2 варианта для эксперимента (A/B тест минимум 2 группы)
+        if len(experiment.variants) < 2:
+            raise ApiHTTPException(
+                status_code=400,
+                code=ErrorCode.BAD_REQUEST,
+                message="Для запуска ревью эксперимент должен содержать минимум 2 варианта",
+            )
+
+        self._transition(experiment, ExperimentStatus.PENDING_APPROVAL)
+        await self.experiment_repo.update(experiment)
+
+        try:
+            # Создаем запросы на аппрув
+            await self.approval_service.request_approval(experiment_id, experimenter_id)
+        except ApiHTTPException:
+            # Откат статуса если не удалось создать запросы
+            experiment.status = ExperimentStatus.DRAFT
+            await self.experiment_repo.update(experiment)
+            raise
