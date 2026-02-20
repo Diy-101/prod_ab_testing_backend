@@ -45,3 +45,26 @@ class ExperimentRepository(BaseRepository[Experiment]):
 
         result = await self.db.execute(query.limit(1))
         return result.scalar_one_or_none() is not None
+
+    async def get_by_id(self, experiment_id: str) -> Experiment | None:
+        """Получить эксперимент по ID"""
+        result = await self.db.execute(
+            select(Experiment)
+            .options(selectinload(Experiment.variants))
+            .where(Experiment.id == experiment_id)
+        )
+        return result.scalar_one_or_none()
+
+    async def list_all(self, flag_key: str | None = None) -> list[Experiment]:
+        """Получить все эксперименты"""
+        if flag_key:
+            result = await self.db.execute(
+                select(Experiment)
+                .options(selectinload(Experiment.variants))
+                .where(Experiment.flag_key == flag_key)
+            )
+        else:
+            result = await self.db.execute(
+                select(Experiment).options(selectinload(Experiment.variants))
+            )
+        return list(result.scalars().all())
