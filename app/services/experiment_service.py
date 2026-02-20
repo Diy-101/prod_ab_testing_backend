@@ -1,6 +1,5 @@
 import uuid
 from datetime import datetime
-from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -206,4 +205,21 @@ class ExperimentService:
         """Приостановить эксперимент"""
         experiment = await self.get_experiment(experiment_id)
         self._transition(experiment, ExperimentStatus.PAUSED)
+        await self.experiment_repo.update(experiment)
+
+    async def resume_experiment(self, experiment_id: str) -> None:
+        """Возобновить эксперимент"""
+        experiment = await self.get_experiment(experiment_id)
+
+        # 1. Проверяем нет ли уже активного эксперимента для этого флага
+        if await self.experiment_repo.has_active_for_flag(
+            experiment.flag_key, exclude_id=experiment.id
+        ):
+            raise ApiHTTPException(
+                status_code=409,
+                code=ErrorCode.BAD_REQUEST,
+                message=f"Для флага '{experiment.flag_key}' уже есть активный эксперимент",
+            )
+
+        self._transition(experiment, ExperimentStatus.ACTIVE)
         await self.experiment_repo.update(experiment)
