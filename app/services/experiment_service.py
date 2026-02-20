@@ -71,7 +71,7 @@ class ExperimentService:
                 message=f"Сумма весов вариантов должна быть 100, получено {total_weight}",
             )
 
-        # 4. Проверить, что есть хотя бы один вариант (хотя схема pydantic может требовать)
+        # 4. Проверить, что есть хотя бы один вариант
         if not data.variants:
             raise ApiHTTPException(
                 status_code=400,
@@ -117,3 +117,7 @@ class ExperimentService:
                 message=f"Эксперимент '{experiment_id}' не найден",
             )
         return experiment
+
+    async def list_experiments(self, flag_key: str | None = None) -> list[Experiment]:
+        """Получить список экспериментов"""
+        return await self.experiment_repo.list_all(flag_key=flag_key)
