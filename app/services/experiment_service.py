@@ -150,7 +150,7 @@ class ExperimentService:
         return experiment
 
     async def submit_for_review(self, experiment_id: str, experimenter_id: str) -> None:
-        """Отправить эксперимент на ревью (DRAFT -> PENDING_APPROVAL)."""
+        """Отправить эксперимент на ревью"""
         experiment = await self.get_experiment(experiment_id)
 
         # Проверяем, что есть минимум 2 варианта для эксперимента (A/B тест минимум 2 группы)
@@ -172,3 +172,32 @@ class ExperimentService:
             experiment.status = ExperimentStatus.DRAFT
             await self.experiment_repo.update(experiment)
             raise
+
+    async def launch_experiment(self, experiment_id: str, experimenter_id: str) -> None:
+        """Запустить эксперимент"""
+        experiment = await self.get_experiment(experiment_id)
+
+        # 1. Проверяем достаточно ли аппрувов
+        is_enough, current, required = await self.approval_service.check_approval_status(
+            experiment_id, experimenter_id
+        )
+        if not is_enough:
+            raise ApiHTTPException(
+                status_code=400,
+                code=ErrorCode.INSUFFICIENT_APPROVALS,
+                message=f"Недостаточно одобрений для запуска ({current}/{required})",
+            )
+
+        # 2. Проверяем нет ли уже активного эксперимента для этого флага
+        if await self.experiment_repo.has_active_for_flag(
+            experiment.flag_key, exclude_id=experiment.id
+        ):
+            raise ApiHTTPException(
+                status_code=409,
+                code=ErrorCode.BAD_REQUEST,
+                message=f"Для флага '{experiment.flag_key}' уже есть активный эксперимент",
+            )
+
+        self._transition(experiment, ExperimentStatus.ACTIVE)
+        experiment.started_at = datetime.utcnow()
+        await self.experiment_repo.update(experiment)
