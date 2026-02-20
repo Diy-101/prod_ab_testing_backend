@@ -2,9 +2,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ApiHTTPException, ErrorCode
 from app.models.approval import Approval, ApprovalStatus
+from app.models.experiment import ExperimentStatus
 from app.models.user import UserRole
 from app.repositories.approval import ApprovalRepository
 from app.repositories.approver_group import ApproverGroupRepository
+from app.repositories.experiment import ExperimentRepository
 from app.repositories.user import UserRepository
 
 
@@ -16,6 +18,7 @@ class ApprovalService:
         self.approval_repo = ApprovalRepository(db)
         self.approver_group_repo = ApproverGroupRepository(db)
         self.user_repo = UserRepository(db)
+        self.experiment_repo = ExperimentRepository(db)
 
     async def get_eligible_approvers(self, experimenter_id: str) -> tuple[list[str], int]:
         """Получить список аппруверов и минимальный порог для экспериментатора.
@@ -105,7 +108,24 @@ class ApprovalService:
 
         approval.status = ApprovalStatus.APPROVED
         approval.comment = comment
-        return await self.approval_repo.update(approval)
+        updated_approval = await self.approval_repo.update(approval)
+
+        # Обновляем статус эксперимента при необходимости
+        experiment = await self.experiment_repo.get_by_id(experiment_id)
+        if experiment:
+            current_count = await self.approval_repo.count_approvals(experiment_id)
+            _, min_required = await self.get_eligible_approvers(experiment.created_by_id)
+
+            experiment.approval_count = current_count
+            if (
+                current_count >= min_required
+                and experiment.status == ExperimentStatus.PENDING_APPROVAL
+            ):
+                experiment.status = ExperimentStatus.APPROVED
+
+            await self.experiment_repo.update(experiment)
+
+        return updated_approval
 
     async def reject_experiment(
         self, experiment_id: str, approver_id: str, comment: str | None = None
@@ -140,7 +160,15 @@ class ApprovalService:
 
         approval.status = ApprovalStatus.REJECTED
         approval.comment = comment
-        return await self.approval_repo.update(approval)
+        updated_approval = await self.approval_repo.update(approval)
+
+        # Обновляем статус эксперимента при необходимости
+        experiment = await self.experiment_repo.get_by_id(experiment_id)
+        if experiment and experiment.status == ExperimentStatus.PENDING_APPROVAL:
+            experiment.status = ExperimentStatus.REJECTED
+            await self.experiment_repo.update(experiment)
+
+        return updated_approval
 
     async def check_approval_status(
         self, experiment_id: str, experimenter_id: str
