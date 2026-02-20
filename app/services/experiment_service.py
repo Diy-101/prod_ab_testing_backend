@@ -121,3 +121,30 @@ class ExperimentService:
     async def list_experiments(self, flag_key: str | None = None) -> list[Experiment]:
         """Получить список экспериментов"""
         return await self.experiment_repo.list_all(flag_key=flag_key)
+
+    async def update_experiment(self, experiment_id: str, data: ExperimentUpdate) -> Experiment:
+        """Обновить эксперимент"""
+        experiment = await self.get_experiment(experiment_id)
+
+        if experiment.status != ExperimentStatus.DRAFT:
+            raise ApiHTTPException(
+                status_code=400,
+                code=ErrorCode.BAD_REQUEST,
+                message="Обновлять можно только эксперименты в статусе DRAFT",
+            )
+
+        updated = False
+        if data.name is not None:
+            experiment.name = data.name
+            updated = True
+        if data.traffic_percentage is not None:
+            experiment.traffic_percentage = data.traffic_percentage
+            updated = True
+        if data.targeting_rules is not None:
+            experiment.targeting_rules = data.targeting_rules
+            updated = True
+
+        if updated:
+            experiment = await self.experiment_repo.update(experiment)
+
+        return experiment
