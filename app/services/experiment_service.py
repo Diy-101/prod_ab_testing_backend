@@ -223,3 +223,10 @@ class ExperimentService:
 
         self._transition(experiment, ExperimentStatus.ACTIVE)
         await self.experiment_repo.update(experiment)
+
+    async def finish_experiment(self, experiment_id: str) -> None:
+        """Завершить эксперимент"""
+        experiment = await self.get_experiment(experiment_id)
+        self._transition(experiment, ExperimentStatus.FINISHED)
+        experiment.finished_at = datetime.utcnow()
+        await self.experiment_repo.update(experiment)
