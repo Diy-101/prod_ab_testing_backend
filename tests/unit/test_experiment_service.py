@@ -92,10 +92,22 @@ class TestExperimentService:
             flag_repo = experiment_service.flag_repo
             exp_repo = experiment_service.experiment_repo
 
+            if flag_exists:
+                mock_exp = MagicMock(name="Test API")
+                mock_exp.name = "Test API"
+                mock_exp.id = "1"
+                mock_exp.status = ExperimentStatus.DRAFT
+                mock_exp.variants = variants
+                mock_exp.traffic_percentage = 100
+                mock_exp.targeting_rules = {}
+            else:
+                mock_exp = None
+
             # Настройка моков
-            flag_repo.get_by_key = AsyncMock(return_value=MagicMock() if flag_exists else None)
+            flag_repo.get_by_key = AsyncMock(return_value=mock_exp)
             exp_repo.list_all = AsyncMock(return_value=[])  # Нет других активных экспериментов
             exp_repo.create = AsyncMock(side_effect=lambda e: e)
+            exp_repo.get_by_id = AsyncMock(return_value=mock_exp)
 
             data = ExperimentCreate(
                 name="Test API",
