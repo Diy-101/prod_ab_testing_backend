@@ -201,3 +201,9 @@ class ExperimentService:
         self._transition(experiment, ExperimentStatus.ACTIVE)
         experiment.started_at = datetime.utcnow()
         await self.experiment_repo.update(experiment)
+
+    async def pause_experiment(self, experiment_id: str) -> None:
+        """Приостановить эксперимент"""
+        experiment = await self.get_experiment(experiment_id)
+        self._transition(experiment, ExperimentStatus.PAUSED)
+        await self.experiment_repo.update(experiment)
