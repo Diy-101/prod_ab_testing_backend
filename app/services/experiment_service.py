@@ -43,7 +43,7 @@ class ExperimentService:
 
     async def create_experiment(self, data: ExperimentCreate, creator_id: str) -> Experiment:
         """Создать новый эксперимент."""
-        # 1. Проверить существование флага
+        # 1. Проверить существование флага и отсутствие других активных/черновых экспериментов
         flag = await self.flag_repo.get_by_key(data.flag_key)
         if not flag:
             raise ApiHTTPException(
@@ -51,6 +51,15 @@ class ExperimentService:
                 code=ErrorCode.FLAG_NOT_FOUND,
                 message=f"Feature flag '{data.flag_key}' не найден",
             )
+
+        existing_experiments = await self.experiment_repo.list_all(flag_key=data.flag_key)
+        for exp in existing_experiments:
+            if exp.status not in (ExperimentStatus.FINISHED, ExperimentStatus.REJECTED):
+                raise ApiHTTPException(
+                    status_code=409,
+                    code=ErrorCode.BAD_REQUEST,
+                    message=f"Для флага '{data.flag_key}' уже существует эксперимент в статусе {exp.status}",
+                )
 
         # 2. Проверить уникальность имен вариантов
         variant_names = [v.name for v in data.variants]
