@@ -31,7 +31,15 @@ class ExperimentService:
         self.approval_service = ApprovalService(db)
 
     def _transition(self, experiment: Experiment, target_status: ExperimentStatus) -> None:
-        """Проверить и выполнить переход статуса эксперимента."""
+        """Проверить и выполнить переход статуса эксперимента.
+
+        Args:
+            experiment: Экземпляр эксперимента
+            target_status: Целевой статус для перехода
+
+        Raises:
+            ApiHTTPException: Если переход недопустим
+        """
         allowed = ALLOWED_TRANSITIONS.get(experiment.status, set())
         if target_status not in allowed:
             raise ApiHTTPException(
@@ -42,7 +50,18 @@ class ExperimentService:
         experiment.status = target_status
 
     async def create_experiment(self, data: ExperimentCreate, creator_id: str) -> Experiment:
-        """Создать новый эксперимент."""
+        """Создать новый эксперимент.
+
+        Args:
+            data: Данные для создания эксперимента
+            creator_id: ID пользователя, создающего эксперимент
+
+        Returns:
+            Experiment: Созданный эксперимент
+
+        Raises:
+            ApiHTTPException: При ошибках валидации, отсутствии флага или дублировании имен вариантов
+        """
         # 1. Проверить существование флага и отсутствие других активных/черновых экспериментов
         flag = await self.flag_repo.get_by_key(data.flag_key)
         if not flag:
@@ -116,7 +135,17 @@ class ExperimentService:
         return saved
 
     async def get_experiment(self, experiment_id: str) -> Experiment:
-        """Получить эксперимент по ID."""
+        """Получить эксперимент по ID.
+
+        Args:
+            experiment_id: ID эксперимента
+
+        Returns:
+            Experiment: Экземпляр эксперимента
+
+        Raises:
+            ApiHTTPException: Если эксперимент не найден
+        """
         experiment = await self.experiment_repo.get_by_id(experiment_id)
         if not experiment:
             raise ApiHTTPException(
@@ -127,11 +156,29 @@ class ExperimentService:
         return experiment
 
     async def list_experiments(self, flag_key: str | None = None) -> list[Experiment]:
-        """Получить список экспериментов"""
+        """Получить список экспериментов.
+
+        Args:
+            flag_key: Опциональный фильтр по ключу флага
+
+        Returns:
+            list[Experiment]: Список экспериментов
+        """
         return await self.experiment_repo.list_all(flag_key=flag_key)
 
     async def update_experiment(self, experiment_id: str, data: ExperimentUpdate) -> Experiment:
-        """Обновить эксперимент"""
+        """Обновить эксперимент. Допустимо только в статусе DRAFT.
+
+        Args:
+            experiment_id: ID эксперимента
+            data: Данные для обновления
+
+        Returns:
+            Experiment: Обновленный эксперимент
+
+        Raises:
+            ApiHTTPException: Если эксперимент не в статусе DRAFT
+        """
         experiment = await self.get_experiment(experiment_id)
 
         if experiment.status != ExperimentStatus.DRAFT:
@@ -158,7 +205,15 @@ class ExperimentService:
         return experiment
 
     async def submit_for_review(self, experiment_id: str, experimenter_id: str) -> None:
-        """Отправить эксперимент на ревью"""
+        """Отправить эксперимент на ревью (из DRAFT в PENDING_APPROVAL).
+
+        Args:
+            experiment_id: ID эксперимента
+            experimenter_id: ID пользователя, запрашивающего ревью
+
+        Raises:
+            ApiHTTPException: Если у эксперимента меньше двух вариантов
+        """
         experiment = await self.get_experiment(experiment_id)
 
         # Проверяем, что есть минимум 2 варианта для эксперимента (A/B тест минимум 2 группы)
@@ -182,7 +237,15 @@ class ExperimentService:
             raise
 
     async def launch_experiment(self, experiment_id: str, experimenter_id: str) -> None:
-        """Запустить эксперимент"""
+        """Запустить эксперимент (перевод из APPROVED в ACTIVE).
+
+        Args:
+            experiment_id: ID эксперимента
+            experimenter_id: ID пользователя, запускающего эксперимент
+
+        Raises:
+            ApiHTTPException: Если недостаточно одобрений или уже есть активный эксперимент
+        """
         experiment = await self.get_experiment(experiment_id)
 
         # 1. Проверяем достаточно ли аппрувов
@@ -211,13 +274,24 @@ class ExperimentService:
         await self.experiment_repo.update(experiment)
 
     async def pause_experiment(self, experiment_id: str) -> None:
-        """Приостановить эксперимент"""
+        """Приостановить эксперимент (перевод из ACTIVE в PAUSED).
+
+        Args:
+            experiment_id: ID эксперимента
+        """
         experiment = await self.get_experiment(experiment_id)
         self._transition(experiment, ExperimentStatus.PAUSED)
         await self.experiment_repo.update(experiment)
 
     async def resume_experiment(self, experiment_id: str) -> None:
-        """Возобновить эксперимент"""
+        """Возобновить эксперимент (перевод из PAUSED в ACTIVE).
+
+        Args:
+            experiment_id: ID эксперимента
+
+        Raises:
+            ApiHTTPException: Если уже есть другой активный эксперимент для этого флага
+        """
         experiment = await self.get_experiment(experiment_id)
 
         # 1. Проверяем нет ли уже активного эксперимента для этого флага
@@ -234,7 +308,11 @@ class ExperimentService:
         await self.experiment_repo.update(experiment)
 
     async def finish_experiment(self, experiment_id: str) -> None:
-        """Завершить эксперимент"""
+        """Завершить эксперимент (перевод из ACTIVE/PAUSED в FINISHED).
+
+        Args:
+            experiment_id: ID эксперимента
+        """
         experiment = await self.get_experiment(experiment_id)
         self._transition(experiment, ExperimentStatus.FINISHED)
         experiment.finished_at = datetime.utcnow()
