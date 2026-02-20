@@ -49,5 +49,7 @@ class ExperimentResponse(ExperimentBase):
     started_at: datetime | None = None
     finished_at: datetime | None = None
     variants: list[VariantResponse]
+    created_by_id: str
+    approved_count: int
 
     model_config = {"from_attributes": True}
