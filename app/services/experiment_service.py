@@ -8,13 +8,18 @@ from app.core.exceptions import ApiHTTPException, ErrorCode
 from app.models.experiment import Experiment, Variant
 from app.repositories.experiment import ExperimentRepository
 from app.repositories.feature_flag import FeatureFlagRepository
-from app.schemas.experiment import (
-    ALLOWED_TRANSITIONS,
-    ExperimentCreate,
-    ExperimentStatus,
-    ExperimentUpdate,
-)
+from app.schemas.experiment import ExperimentCreate, ExperimentStatus, ExperimentUpdate
 from app.services.approval_service import ApprovalService
+
+ALLOWED_TRANSITIONS = {
+    ExperimentStatus.DRAFT: {ExperimentStatus.PENDING_APPROVAL},
+    ExperimentStatus.PENDING_APPROVAL: {ExperimentStatus.APPROVED, ExperimentStatus.REJECTED},
+    ExperimentStatus.APPROVED: {ExperimentStatus.ACTIVE},
+    ExperimentStatus.ACTIVE: {ExperimentStatus.PAUSED, ExperimentStatus.FINISHED},
+    ExperimentStatus.PAUSED: {ExperimentStatus.ACTIVE, ExperimentStatus.FINISHED},
+    ExperimentStatus.FINISHED: set(),
+    ExperimentStatus.REJECTED: set(),
+}
 
 
 class ExperimentService:
@@ -25,3 +30,79 @@ class ExperimentService:
         self.experiment_repo = ExperimentRepository(db)
         self.flag_repo = FeatureFlagRepository(db)
         self.approval_service = ApprovalService(db)
+
+    def _transition(self, experiment: Experiment, target_status: ExperimentStatus) -> None:
+        """Проверить и выполнить переход статуса эксперимента."""
+        allowed = ALLOWED_TRANSITIONS.get(experiment.status, set())
+        if target_status not in allowed:
+            raise ApiHTTPException(
+                status_code=409,
+                code=ErrorCode.EXPERIMENT_INVALID_STATUS_TRANSITION,
+                message=f"Недопустимый переход статуса: {experiment.status} -> {target_status}",
+            )
+        experiment.status = target_status
+
+    async def create_experiment(self, data: ExperimentCreate, creator_id: str) -> Experiment:
+        """Создать новый эксперимент."""
+        # 1. Проверить существование флага
+        flag = await self.flag_repo.get_by_key(data.flag_key)
+        if not flag:
+            raise ApiHTTPException(
+                status_code=404,
+                code=ErrorCode.FLAG_NOT_FOUND,
+                message=f"Feature flag '{data.flag_key}' не найден",
+            )
+
+        # 2. Проверить уникальность имен вариантов
+        variant_names = [v.name for v in data.variants]
+        if len(variant_names) != len(set(variant_names)):
+            raise ApiHTTPException(
+                status_code=400,
+                code=ErrorCode.VARIANT_NAME_DUPLICATE,
+                message="Имена вариантов должны быть уникальными",
+            )
+
+        # 3. Проверить сумму весов
+        total_weight = sum(v.weight for v in data.variants)
+        if total_weight != 100:
+            raise ApiHTTPException(
+                status_code=400,
+                code=ErrorCode.EXPERIMENT_WEIGHTS_INVALID,
+                message=f"Сумма весов вариантов должна быть 100, получено {total_weight}",
+            )
+
+        # 4. Проверить, что есть хотя бы один вариант (хотя схема pydantic может требовать)
+        if not data.variants:
+            raise ApiHTTPException(
+                status_code=400,
+                code=ErrorCode.EXPERIMENT_NO_VARIANTS,
+                message="Эксперимент должен содержать варианты",
+            )
+
+        # 5. Создать эксперимент
+        experiment = Experiment(
+            id=str(uuid.uuid4()),
+            name=data.name,
+            flag_key=data.flag_key,
+            traffic_percentage=data.traffic_percentage,
+            targeting_rules=data.targeting_rules,
+            salt=uuid.uuid4().hex,
+            created_by_id=creator_id,
+        )
+
+        # 6. Создать варианты
+        variants = [
+            Variant(
+                id=str(uuid.uuid4()),
+                experiment_id=experiment.id,
+                name=v.name,
+                value=v.value,
+                weight=v.weight,
+            )
+            for v in data.variants
+        ]
+        experiment.variants = variants
+
+        # Сохраняем в транзакции
+        saved = await self.experiment_repo.create(experiment)
+        return saved
