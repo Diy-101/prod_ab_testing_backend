@@ -106,3 +106,14 @@ class ExperimentService:
         # Сохраняем в транзакции
         saved = await self.experiment_repo.create(experiment)
         return saved
+
+    async def get_experiment(self, experiment_id: str) -> Experiment:
+        """Получить эксперимент по ID."""
+        experiment = await self.experiment_repo.get_by_id(experiment_id)
+        if not experiment:
+            raise ApiHTTPException(
+                status_code=404,
+                code=ErrorCode.EXPERIMENT_NOT_FOUND,
+                message=f"Эксперимент '{experiment_id}' не найден",
+            )
+        return experiment
