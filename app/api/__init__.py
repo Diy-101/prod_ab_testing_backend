@@ -1,7 +1,7 @@
 from fastapi import APIRouter
 
-from .approval import router as approval_router
-from .approver_group import router as approver_group_router
+from .approvals import router as approval_router
+from .approver_groups import router as approver_group_router
 from .auth import router as auth_router
 from .experiments import router as experiments_router
 from .flags import router as flags_router
