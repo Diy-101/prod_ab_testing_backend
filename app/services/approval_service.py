@@ -30,14 +30,15 @@ class ApprovalService:
         approver_group = await self.approver_group_repo.get_by_experimenter_id(experimenter_id)
 
         if approver_group:
-            return approver_group.approver_ids, approver_group.min_approvals_required
-
-        # Fallback: все пользователи с ролью APPROVER
-        all_users = await self.user_repo.get_all()
-        approver_ids = [u.id for u in all_users if u.role == UserRole.APPROVER and u.is_active]
-
-        # Fallback минимальный порог = 1
-        return approver_ids, 1
+            return [
+                approver.id for approver in approver_group.approvers
+            ], approver_group.min_approvals_required
+        else:
+            raise ApiHTTPException(
+                status_code=404,
+                code=ErrorCode.APPROVAL_NOT_FOUND,
+                message="Нет доступных аппруверов для этого экспериментатора",
+            )
 
     async def request_approval(self, experiment_id: str, experimenter_id: str) -> list[Approval]:
         """Создать запросы на одобрение для эксперимента.
