@@ -25,6 +25,25 @@ services:
       retries: 5
       start_period: 5s
 
+  worker:
+    build: .
+    container_name: AB-celery-worker
+    command: celery -A app.core.celery_app worker -l info
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy
+    env_file:
+      - .env.local
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://postgres:postgres@db:5432/lotty
+      - REDIS_URL=redis://redis:6379/0
+      - CLICKHOUSE_URL=http://clickhouse:8123
+
   db:
     image: postgres:16-alpine
     container_name: AB-db
