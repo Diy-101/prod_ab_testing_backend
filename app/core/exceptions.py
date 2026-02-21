@@ -137,9 +137,26 @@ class ValidationError(BaseModel):
     path: str = Field(description="Путь запроса, на котором произошла ошибка")
     fieldErrors: list[FieldError]
 
+
 class FlagError(BaseModel):
     flag_key: str
     error: ErrorCode
+
+
+class DomainError(Exception):
+    """Базовый класс для доменных ошибок."""
+
+    pass
+
+
+class ApproverGroupError(DomainError):
+    """Ошибка, связанная с группой утверждающих."""
+
+    def __init__(self, group_id: str, error: ErrorCode):
+        self.group_id = group_id
+        self.error = error
+        super().__init__(f"ApproverGroup {group_id}: {error}")
+
 
 # Exception Handlers
 
