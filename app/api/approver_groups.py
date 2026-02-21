@@ -6,8 +6,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.db import get_db
 from app.core.dependencies import get_current_active_admin
 from app.core.exceptions import ApiHTTPException, ErrorCode
+from app.models.approver_group import ApproverGroup
 from app.models.user import User
 from app.repositories.approver_group import ApproverGroupRepository
+from app.repositories.user import UserRepository
 from app.schemas.approver_group import (
     ApproverGroupCreate,
     ApproverGroupResponse,
@@ -27,9 +29,9 @@ async def create_approver_group(
 
     Требуется роль: ADMIN
     """
-    from app.models.approver_group import ApproverGroup
 
     group_repo = ApproverGroupRepository(db)
+    user_repo = UserRepository(db)
 
     # Проверка на существование группы для этого экспериментатора
     existing = await group_repo.get_by_experimenter_id(group_data.experimenter_id)
@@ -40,9 +42,17 @@ async def create_approver_group(
             message=f"Группа аппруверов для экспериментатора {group_data.experimenter_id} уже существует",
         )
 
+    users = [await user_repo.get_by_id(id) for id in group_data.approver_ids]
+    if None in users or not users:
+        raise ApiHTTPException(
+            status_code=400,
+            code=ErrorCode.USER_NOT_FOUND,
+            message=f"Пользователи с ID {group_data.approver_ids} не найдены",
+        )
+
     group = ApproverGroup(
         experimenter_id=group_data.experimenter_id,
-        approver_ids=group_data.approver_ids,
+        approvers=[],
         min_approvals_required=group_data.min_approvals_required,
     )
 
@@ -81,6 +91,7 @@ async def update_approver_group(
     Требуется роль: ADMIN
     """
     group_repo = ApproverGroupRepository(db)
+    user_repo = UserRepository(db)
     group = await group_repo.get(group_id)
 
     if not group:
@@ -91,7 +102,15 @@ async def update_approver_group(
         )
 
     if group_data.approver_ids is not None:
-        group.approver_ids = group_data.approver_ids
+        users = [await user_repo.get_by_id(id) for id in group_data.approver_ids]
+        if None in users or not users:
+            raise ApiHTTPException(
+                status_code=400,
+                code=ErrorCode.USER_NOT_FOUND,
+                message=f"Пользователи с ID {group_data.approver_ids} не найдены",
+            )
+        else:
+            group.approvers = users  # type: ignore
     if group_data.min_approvals_required is not None:
         group.min_approvals_required = group_data.min_approvals_required
 
