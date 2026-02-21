@@ -51,5 +51,5 @@ class ExperimentResponse(ExperimentBase):
     variants: list[VariantResponse]
     created_by_id: str
     approval_count: int
-    
+
     model_config = {"from_attributes": True}

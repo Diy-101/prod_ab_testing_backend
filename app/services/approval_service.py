@@ -3,7 +3,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.exceptions import ApiHTTPException, ErrorCode
 from app.models.approval import Approval, ApprovalStatus
 from app.models.experiment import ExperimentStatus
-from app.models.user import UserRole
 from app.repositories.approval import ApprovalRepository
 from app.repositories.approver_group import ApproverGroupRepository
 from app.repositories.experiment import ExperimentRepository
