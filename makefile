@@ -21,10 +21,16 @@ dev: ## Запустить в режиме разработки (локальн�
 test: ## Запустить тесты
 	@echo "$(BLUE)Поднимаю тестовую БД...$(NC)"
 	docker compose up test-db -d --wait
+	@echo "$(BLUE)Поднимаю Redis...$(NC)"
+	docker compose up redis -d --wait
+	@echo "$(BLUE)Поднимаю ClickHouse...$(NC)"
+	docker compose up clickhouse -d --wait
 	@echo "$(BLUE)Запускаю тесты...$(NC)"
-	pytest tests/ -v
-	@echo "$(BLUE)Останавливаю тестовую БД...$(NC)"
+	pytest $(filter-out $@,$(MAKECMDGOALS)) -v
+	@echo "$(BLUE)Останавливаю всё...$(NC)"
 	docker compose stop test-db
+	docker compose stop redis
+	docker compose stop clickhouse
 
 lint: ## Проверить код линтером
 	@echo "$(BLUE)Проверяю код с помощью ruff...$(NC)"

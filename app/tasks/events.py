@@ -94,7 +94,7 @@ async def flush_events(batch_data: dict) -> dict:
 
 
 @shared_task(name="flush_events_to_clickhouse", bind=True)
-def flush_events_to_clickhouse(batch_data: dict) -> dict:
+def flush_events_to_clickhouse(self, batch_data: dict) -> dict:
     import asyncio
 
     return asyncio.run(flush_events(batch_data))

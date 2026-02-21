@@ -12,6 +12,7 @@ from app.core.base import Base
 from app.core.db import get_db
 from app.core.dependencies import get_current_user
 from app.core.exceptions import register_exception_handlers
+from app.models import Decision
 from app.models.approval import Approval, ApprovalStatus
 from app.models.approver_group import ApproverGroup
 from app.models.experiment import Experiment, ExperimentStatus
@@ -168,6 +169,27 @@ async def create_pending_approval(
     await async_db_session.commit()
     await async_db_session.refresh(approval)
     return approval
+
+
+@pytest.fixture
+async def create_decision(
+    async_db_session: AsyncSession,
+    create_pending_approval: Approval,
+) -> Decision:
+    """Создает решение для администратора"""
+    decision = Decision(
+        subject_id=create_pending_approval.approver_id,
+        flag_key=create_pending_approval.experiment.flag_key,
+        experiment_id=create_pending_approval.experiment_id,
+        variant_id=None,
+        value="true",
+        is_default=False,
+        context=None,
+    )
+    async_db_session.add(decision)
+    await async_db_session.commit()
+    await async_db_session.refresh(decision)
+    return decision
 
 
 @pytest.fixture
