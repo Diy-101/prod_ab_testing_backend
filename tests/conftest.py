@@ -13,6 +13,7 @@ from app.core.exceptions import register_exception_handlers
 from app.models.feature_flag import FeatureFlag
 from app.models.user import User, UserRole
 from app.schemas.feature_flag import FeatureFlagCreate
+from app.services.approval_service import ApprovalService
 from app.services.decision_service import DecisionService
 
 TEST_DATABASE_URL = "postgresql+asyncpg://postgres:postgres@localhost:5433/lotty_test"
@@ -98,6 +99,26 @@ def service():
         patch("app.services.decision_service.DecisionRepository"),
     ):
         return DecisionService(db)
+
+
+@pytest.fixture
+def approval_service():
+    """Фикстура для инициализации сервиса с замоканными репозиториями."""
+    db = AsyncMock()
+    with (
+        patch("app.services.approval_service.ApprovalRepository") as mock_appr_repo,
+        patch("app.services.approval_service.ApproverGroupRepository") as mock_group_repo,
+        patch("app.services.approval_service.UserRepository") as mock_user_repo,
+        patch("app.services.approval_service.ExperimentRepository") as mock_exp_repo,
+    ):
+
+        service = ApprovalService(db)
+        # Подменяем инстансы репозиториев внутри сервиса на моки
+        service.approval_repo = mock_appr_repo()
+        service.approver_group_repo = mock_group_repo()
+        service.user_repo = mock_user_repo()
+        service.experiment_repo = mock_exp_repo()
+        yield service
 
 
 @pytest.fixture
