@@ -7,7 +7,6 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.core.base import Base
 
 if TYPE_CHECKING:
-    from app.models import Experiment
     from app.models.user import User
 
 
@@ -28,10 +27,10 @@ class ApproverGroup(Base):
 
     __tablename__ = "approver_groups"
 
-    experiment_id: Mapped[str] = mapped_column(
+    experimenter_id: Mapped[str] = mapped_column(
         String(36), ForeignKey("users.id"), unique=True, nullable=False, index=True
     )
-    min_approvals_required: Mapped[int] = mapped_column(Integer, nullable=False)
+    min_approvals_required: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
 
     created_at: Mapped[datetime] = mapped_column(default=datetime.utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
@@ -39,9 +38,7 @@ class ApproverGroup(Base):
     )
 
     # Relationships
-    experiment: Mapped["Experiment"] = relationship(
-        "Experiment", foreign_keys=[experiment_id], back_populates="approver_group"
-    )
+    experimenter: Mapped["User"] = relationship("User", foreign_keys=[experimenter_id])
     approvers: Mapped[list["User"]] = relationship(
         "User", secondary="ApproverGroupToUser", back_populates="approver_groups"
     )
