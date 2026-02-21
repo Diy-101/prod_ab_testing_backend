@@ -25,6 +25,7 @@ class Experiment(Base):
     __tablename__ = "experiments"
 
     name: Mapped[str] = mapped_column(String(255), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=True)
     flag_key: Mapped[str] = mapped_column(
         String(255), ForeignKey("feature_flags.key"), nullable=False, index=True
     )
