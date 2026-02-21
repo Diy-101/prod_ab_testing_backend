@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import ForeignKey, Integer, String
+from sqlalchemy import Column, ForeignKey, Integer, String, Table
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.base import Base
@@ -10,12 +10,12 @@ if TYPE_CHECKING:
     from app.models.user import User
 
 
-class ApproverGroupToUser(Base):
-    __tablename__ = "approver_group_to_users"
-    approver_group_id: Mapped[str] = mapped_column(
-        String(36), ForeignKey("approver_groups.id"), primary_key=True
-    )
-    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("users.id"), primary_key=True)
+approver_group_users = Table(
+    "approver_group_users",
+    Base.metadata,
+    Column("approver_group_id", ForeignKey("approver_groups.id"), primary_key=True),
+    Column("user_id", ForeignKey("users.id"), primary_key=True),
+)
 
 
 class ApproverGroup(Base):
@@ -40,5 +40,5 @@ class ApproverGroup(Base):
     # Relationships
     experimenter: Mapped["User"] = relationship("User", foreign_keys=[experimenter_id])
     approvers: Mapped[list["User"]] = relationship(
-        "User", secondary="ApproverGroupToUser", back_populates="approver_groups"
+        "User", secondary=approver_group_users, back_populates="approver_groups"
     )

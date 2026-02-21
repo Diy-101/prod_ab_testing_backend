@@ -6,7 +6,7 @@ from sqlalchemy import Boolean, Enum, ForeignKey, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.base import Base
-from app.models.approver_group import ApproverGroupToUser
+from app.models.approver_group import approver_group_users
 
 if TYPE_CHECKING:
     from app.models.approver_group import ApproverGroup
@@ -49,5 +49,5 @@ class User(Base):
         "User", remote_side="User.id", foreign_keys=[created_by_id]
     )
     approver_groups: Mapped[list["ApproverGroup"]] = relationship(
-        "ApproverGroup", secondary="ApproverGroupToUser", back_populates="approvers"
+        "ApproverGroup", secondary=approver_group_users, back_populates="approvers"
     )
