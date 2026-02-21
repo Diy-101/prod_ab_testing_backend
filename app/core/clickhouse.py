@@ -4,25 +4,38 @@ from aiohttp import ClientSession
 from app.core.config import settings
 
 _clickhouse_client: ChClient | None = None
+_clickhouse_session: ClientSession | None = None
 
 
 async def get_clickhouse() -> ChClient:
-    global _clickhouse_client
+    global _clickhouse_client, _clickhouse_session
+
     if _clickhouse_client is None:
-        session = ClientSession()
-        _clickhouse_client = ChClient(session, url=settings.CLICKHOUSE_URL)
+        _clickhouse_session = ClientSession()
+        _clickhouse_client = ChClient(
+            _clickhouse_session,
+            url=settings.CLICKHOUSE_URL,
+        )
+
     return _clickhouse_client
 
 
 async def close_clickhouse() -> None:
-    global _clickhouse_client
-    if _clickhouse_client is not None:
+    global _clickhouse_client, _clickhouse_session
+
+    if _clickhouse_client:
         await _clickhouse_client.close()
-        _clickhouse_client = None
+
+    if _clickhouse_session:
+        await _clickhouse_session.close()
+
+    _clickhouse_client = None
+    _clickhouse_session = None
 
 
 EVENTS_TABLE_SCHEMA = """
 CREATE TABLE IF NOT EXISTS events (
+    event_id UUID,
     decision_id String,
     event_type String,
     experiment_id UInt32,
@@ -30,9 +43,9 @@ CREATE TABLE IF NOT EXISTS events (
     subject_id String,
     timestamp DateTime,
     properties String
-) ENGINE = MergeTree()
+)
+ENGINE = MergeTree()
 ORDER BY (experiment_id, timestamp)
-PARTITION BY toYYYYMM(timestamp)
 """
 
 
