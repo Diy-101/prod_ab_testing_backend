@@ -1,8 +1,10 @@
 from collections.abc import AsyncGenerator
+from datetime import datetime
 from unittest.mock import AsyncMock, patch
 
 import pytest
 from fastapi import FastAPI
+from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.api import main_router
@@ -10,6 +12,9 @@ from app.core.base import Base
 from app.core.db import get_db
 from app.core.dependencies import get_current_user
 from app.core.exceptions import register_exception_handlers
+from app.models.approval import Approval, ApprovalStatus
+from app.models.approver_group import ApproverGroup
+from app.models.experiment import Experiment, ExperimentStatus
 from app.models.feature_flag import FeatureFlag
 from app.models.user import User, UserRole
 from app.schemas.feature_flag import FeatureFlagCreate
@@ -91,14 +96,94 @@ async def created_flag(
 
 
 @pytest.fixture
-def service():
+async def create_experimenter(async_db_session: AsyncSession) -> User:
+    """Создает пользователя-экспериментатора."""
+    user = User(
+        email="experimenter_test@test.com",
+        hashed_password="hashed_password",
+        role=UserRole.EXPERIMENTER,
+    )
+    async_db_session.add(user)
+    await async_db_session.commit()
+    await async_db_session.refresh(user)
+    return user
+
+
+@pytest.fixture
+async def create_approver_group(
+    async_db_session: AsyncSession, create_experimenter: User, create_admin: User
+) -> ApproverGroup:
+    """Создает группу аппруверов, состоящую из администратора (текущего юзера)."""
+    group = ApproverGroup(
+        experimenter_id=create_experimenter.id,
+        min_approvals_required=1,
+    )
+    # Администратор(из фикстуры, которая используется в test_client) будет аппрувером
+    group.approvers.append(create_admin)
+    async_db_session.add(group)
+    await async_db_session.commit()
+    await async_db_session.refresh(group)
+    return group
+
+
+@pytest.fixture
+async def create_pending_experiment(
+    async_db_session: AsyncSession,
+    create_experimenter: User,
+    created_flag: FeatureFlag,
+    create_approver_group: ApproverGroup,
+) -> Experiment:
+    """Создает эксперимент, ожидающий подтверждения."""
+    experiment = Experiment(
+        name="Integration Test Experiment",
+        description="Integration Test Experiment Description",
+        flag_key=created_flag.key,
+        created_by_id=create_experimenter.id,
+        status=ExperimentStatus.PENDING_APPROVAL,
+        salt="random_salt_123",
+        approver_group_id=create_approver_group.id,
+        started_at=datetime.utcnow(),
+        finished_at=datetime.utcnow(),
+    )
+    async_db_session.add(experiment)
+    await async_db_session.commit()
+    await async_db_session.refresh(experiment)
+    return experiment
+
+
+@pytest.fixture
+async def create_pending_approval(
+    async_db_session: AsyncSession,
+    create_pending_experiment: Experiment,
+    create_admin: User,
+    create_approver_group: ApproverGroup,
+) -> Approval:
+    """Создает запрос на одобрение для администратора (тестового пользователя)."""
+    approval = Approval(
+        experiment_id=create_pending_experiment.id,
+        approver_id=create_admin.id,
+        status=ApprovalStatus.PENDING,
+    )
+    async_db_session.add(approval)
+    await async_db_session.commit()
+    await async_db_session.refresh(approval)
+    return approval
+
+
+@pytest.fixture
+def decision_service():
     db = AsyncMock()
     with (
-        patch("app.services.decision_service.FeatureFlagRepository"),
-        patch("app.services.decision_service.ExperimentRepository"),
-        patch("app.services.decision_service.DecisionRepository"),
+        patch("app.services.decision_service.FeatureFlagRepository") as mock_feature_flag_repo,
+        patch("app.services.decision_service.ExperimentRepository") as mock_experiment_repo,
+        patch("app.services.decision_service.DecisionRepository") as mock_decision_repo,
     ):
-        return DecisionService(db)
+        service = DecisionService(db)
+
+        service.feature_flag_repository = mock_feature_flag_repo()
+        service.experiment_repository = mock_experiment_repo()
+        service.decision_repository = mock_decision_repo()
+        yield service
 
 
 @pytest.fixture
@@ -124,7 +209,7 @@ def approval_service():
 @pytest.fixture
 async def test_client(async_db_session: AsyncSession, create_admin: User) -> AsyncGenerator:
     """Создать async тестовый клиент с переопределениями зависимостей БД и авторизации."""
-    from httpx import ASGITransport, AsyncClient
+    from httpx import ASGITransport
 
     test_app = FastAPI(title="A/B_app_test")
     register_exception_handlers(test_app)

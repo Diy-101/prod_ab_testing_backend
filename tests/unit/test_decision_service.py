@@ -99,54 +99,58 @@ class TestDecisionServiceUnitTests:
 
     @pytest.mark.asyncio
     class TestDecideForFlag:
-        async def test_flag_not_found_raises(self, service):
-            service.feature_flag_repository.get_by_key = AsyncMock(return_value=None)
+        async def test_flag_not_found_raises(self, decision_service):
+            decision_service.feature_flag_repository.get_by_key = AsyncMock(return_value=None)
             with pytest.raises(ApiHTTPException) as exc:
-                await service._decide_for_flag("missing", "user1", {})
+                await decision_service._decide_for_flag("missing", "user1", {})
             assert exc.value.api_code == ErrorCode.FLAG_NOT_FOUND
 
-        async def test_no_experiment_returns_default(self, service):
+        async def test_no_experiment_returns_default(self, decision_service):
             flag = MagicMock(key="my-flag", default_value="off")
-            service.feature_flag_repository.get_by_key = AsyncMock(return_value=flag)
-            service.experiment_repository.get_active_by_flag_key = AsyncMock(return_value=None)
+            decision_service.feature_flag_repository.get_by_key = AsyncMock(return_value=flag)
+            decision_service.experiment_repository.get_active_by_flag_key = AsyncMock(
+                return_value=None
+            )
             saved = MagicMock(value="off", id="dec-1", experiment_id=None, variant_id=None)
-            service.decision_repository.create = AsyncMock(return_value=saved)
+            decision_service.decision_repository.create = AsyncMock(return_value=saved)
 
-            result = await service._decide_for_flag("my-flag", "user1", {})
+            result = await decision_service._decide_for_flag("my-flag", "user1", {})
             assert result.value == "off"
             assert result.experiment_id is None
 
-        async def test_targeting_fails_returns_default(self, service):
+        async def test_targeting_fails_returns_default(self, decision_service):
             flag = MagicMock(key="my-flag", default_value="off")
             experiment = MagicMock(targeting_rules={"country": ["RU"]})
-            service.feature_flag_repository.get_by_key = AsyncMock(return_value=flag)
-            service.experiment_repository.get_active_by_flag_key = AsyncMock(
+            decision_service.feature_flag_repository.get_by_key = AsyncMock(return_value=flag)
+            decision_service.experiment_repository.get_active_by_flag_key = AsyncMock(
                 return_value=experiment
             )
             saved = MagicMock(value="off", id="dec-1", experiment_id=None, variant_id=None)
-            service.decision_repository.create = AsyncMock(return_value=saved)
+            decision_service.decision_repository.create = AsyncMock(return_value=saved)
 
-            result = await service._decide_for_flag("my-flag", "user1", {"country": "US"})
+            result = await decision_service._decide_for_flag("my-flag", "user1", {"country": "US"})
             assert result.value == "off"
 
     @pytest.mark.asyncio
     class TestDecide:
-        async def test_all_ok_returns_200(self, service):
+        async def test_all_ok_returns_200(self, decision_service):
             flag = MagicMock(key="flag1", default_value="off")
-            service.feature_flag_repository.get_by_key = AsyncMock(return_value=flag)
-            service.experiment_repository.get_active_by_flag_key = AsyncMock(return_value=None)
+            decision_service.feature_flag_repository.get_by_key = AsyncMock(return_value=flag)
+            decision_service.experiment_repository.get_active_by_flag_key = AsyncMock(
+                return_value=None
+            )
             saved = MagicMock(value="off", id="dec-1", experiment_id=None, variant_id=None)
-            service.decision_repository.create = AsyncMock(return_value=saved)
+            decision_service.decision_repository.create = AsyncMock(return_value=saved)
 
             request = DecideRequest(subject_id="user1", flags=["flag1"])
-            response, status = await service.decide(request)
+            response, status = await decision_service.decide(request)
             assert status == 200
             assert not response.errors
 
-        async def test_missing_flag_returns_207(self, service):
-            service.feature_flag_repository.get_by_key = AsyncMock(return_value=None)
+        async def test_missing_flag_returns_207(self, decision_service):
+            decision_service.feature_flag_repository.get_by_key = AsyncMock(return_value=None)
 
             request = DecideRequest(subject_id="user1", flags=["missing"])
-            response, status = await service.decide(request)
+            response, status = await decision_service.decide(request)
             assert status == 207
             assert "missing" in response.errors
