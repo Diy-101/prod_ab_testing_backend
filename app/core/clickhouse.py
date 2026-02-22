@@ -35,7 +35,7 @@ async def close_clickhouse() -> None:
 
 EVENTS_TABLE_SCHEMA = """
 CREATE TABLE IF NOT EXISTS events (
-    event_id UUID,
+    event_id String,
     decision_id String,
     event_type String,
     experiment_id UInt32,
@@ -44,8 +44,8 @@ CREATE TABLE IF NOT EXISTS events (
     timestamp DateTime,
     properties String
 )
-ENGINE = MergeTree()
-ORDER BY (experiment_id, timestamp)
+ENGINE = ReplacingMergeTree(timestamp)
+ORDER BY (event_id)
 """
 
 
