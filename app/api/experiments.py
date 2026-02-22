@@ -59,7 +59,7 @@ async def get_experiment(
 async def update_experiment(
     experiment_id: str,
     data: ExperimentUpdate,
-    _: User = Depends(require_role(UserRole.EXPERIMENTER)),
+    user: User = Depends(require_role(UserRole.EXPERIMENTER)),
     db: AsyncSession = Depends(get_db),
 ) -> ExperimentResponse:
     """Обновить эксперимент (допустимо только в DRAFT).
@@ -67,7 +67,7 @@ async def update_experiment(
     Требуется роль: EXPERIMENTER
     """
     service = ExperimentService(db)
-    experiment = await service.update_experiment(experiment_id, data)
+    experiment = await service.update_experiment(experiment_id, user.id, data)
     return ExperimentResponse.model_validate(experiment)
 
 
@@ -96,13 +96,13 @@ async def launch_experiment(
     Требуется роль: EXPERIMENTER
     """
     service = ExperimentService(db)
-    await service.launch_experiment(experiment_id)
+    await service.launch_experiment(experiment_id, user.id)
 
 
 @router.post("/{experiment_id}/pause", status_code=204)
 async def pause_experiment(
     experiment_id: str,
-    _: User = Depends(require_role(UserRole.EXPERIMENTER)),
+    user: User = Depends(require_role(UserRole.EXPERIMENTER)),
     db: AsyncSession = Depends(get_db),
 ) -> None:
     """Приостановить эксперимент (ACTIVE -> PAUSED).
@@ -110,13 +110,13 @@ async def pause_experiment(
     Требуется роль: EXPERIMENTER
     """
     service = ExperimentService(db)
-    await service.pause_experiment(experiment_id)
+    await service.pause_experiment(experiment_id, user.id)
 
 
 @router.post("/{experiment_id}/resume", status_code=204)
 async def resume_experiment(
     experiment_id: str,
-    _: User = Depends(require_role(UserRole.EXPERIMENTER)),
+    user: User = Depends(require_role(UserRole.EXPERIMENTER)),
     db: AsyncSession = Depends(get_db),
 ) -> None:
     """Возобновить эксперимент (PAUSED -> ACTIVE).
@@ -124,13 +124,13 @@ async def resume_experiment(
     Требуется роль: EXPERIMENTER
     """
     service = ExperimentService(db)
-    await service.resume_experiment(experiment_id)
+    await service.resume_experiment(experiment_id, user.id)
 
 
 @router.post("/{experiment_id}/finish", status_code=204)
 async def finish_experiment(
     experiment_id: str,
-    _: User = Depends(require_role(UserRole.EXPERIMENTER)),
+    user: User = Depends(require_role(UserRole.EXPERIMENTER)),
     db: AsyncSession = Depends(get_db),
 ) -> None:
     """Завершить эксперимент (ACTIVE/PAUSED -> FINISHED).
@@ -138,4 +138,4 @@ async def finish_experiment(
     Требуется роль: EXPERIMENTER
     """
     service = ExperimentService(db)
-    await service.finish_experiment(experiment_id)
+    await service.finish_experiment(experiment_id, user.id)

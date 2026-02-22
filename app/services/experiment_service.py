@@ -4,9 +4,11 @@ from datetime import datetime
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ApiHTTPException, ErrorCode
+from app.models import UserRole
 from app.models.experiment import Experiment, Variant
 from app.repositories.experiment import ExperimentRepository
 from app.repositories.feature_flag import FeatureFlagRepository
+from app.repositories.user import UserRepository
 from app.schemas.experiment import ExperimentCreate, ExperimentStatus, ExperimentUpdate
 from app.services.approval_service import ApprovalService
 
@@ -29,6 +31,7 @@ class ExperimentService:
         self.experiment_repo = ExperimentRepository(db)
         self.flag_repo = FeatureFlagRepository(db)
         self.approval_service = ApprovalService(db)
+        self.user_repo = UserRepository(db)
 
     def _transition(self, experiment: Experiment, target_status: ExperimentStatus) -> None:
         """Проверить и выполнить переход статуса эксперимента.
@@ -62,6 +65,22 @@ class ExperimentService:
         Raises:
             ApiHTTPException: При ошибках валидации, отсутствии флага или дублировании имен вариантов
         """
+
+        user = await self.user_repo.get(creator_id)
+        if not user:
+            raise ApiHTTPException(
+                status_code=404,
+                code=ErrorCode.USER_NOT_FOUND,
+                message="Пользователь не найден",
+            )
+
+        if user.role != UserRole.EXPERIMENTER:
+            raise ApiHTTPException(
+                status_code=403,
+                code=ErrorCode.PERMISSION_DENIED,
+                message="У вас нет прав на создание эксперимента",
+            )
+
         # 1. Проверить существование флага и отсутствие других активных/черновых экспериментов
         flag = await self.flag_repo.get_by_key(data.flag_key)
         if not flag:
@@ -166,11 +185,14 @@ class ExperimentService:
         """
         return await self.experiment_repo.list_all(flag_key=flag_key)
 
-    async def update_experiment(self, experiment_id: str, data: ExperimentUpdate) -> Experiment:
+    async def update_experiment(
+        self, experiment_id: str, user_id: str, data: ExperimentUpdate
+    ) -> Experiment:
         """Обновить эксперимент. Допустимо только в статусе DRAFT.
 
         Args:
             experiment_id: ID эксперимента
+            user_id: ID пользователя, обновляющего эксперимент
             data: Данные для обновления
 
         Returns:
@@ -186,6 +208,13 @@ class ExperimentService:
                 status_code=400,
                 code=ErrorCode.BAD_REQUEST,
                 message="Обновлять можно только эксперименты в статусе DRAFT",
+            )
+
+        if experiment.created_by_id != user_id:
+            raise ApiHTTPException(
+                status_code=403,
+                code=ErrorCode.FORBIDDEN,
+                message="У вас нет прав на обновление этого эксперимента",
             )
 
         updated = False
@@ -224,6 +253,14 @@ class ExperimentService:
                 message="Для запуска ревью эксперимент должен содержать минимум 2 варианта",
             )
 
+        # 1.2 Проверяем права пользователя на отправку на ревью
+        if experiment.created_by_id != experimenter_id:
+            raise ApiHTTPException(
+                status_code=403,
+                code=ErrorCode.FORBIDDEN,
+                message="У вас нет прав на отправку этого эксперимента на ревью",
+            )
+
         self._transition(experiment, ExperimentStatus.PENDING_APPROVAL)
         await self.experiment_repo.update(experiment)
 
@@ -236,17 +273,51 @@ class ExperimentService:
             await self.experiment_repo.update(experiment)
             raise
 
-    async def launch_experiment(self, experiment_id: str) -> None:
+    async def launch_experiment(self, experiment_id: str, user_id: str) -> None:
         """Запустить эксперимент (перевод из APPROVED в ACTIVE).
 
         Args:
             experiment_id: ID эксперимента
+            user_id: ID пользователя, запускающего эксперимент
         Raises:
             ApiHTTPException: Если недостаточно одобрений или уже есть активный эксперимент
         """
-        experiment = await self.get_experiment(experiment_id)
 
-        # 1. Проверяем достаточно ли аппрувов
+        # 1. Проверяем наличие эксперимент
+        experiment = await self.get_experiment(experiment_id)
+        if experiment is None:
+            raise ApiHTTPException(
+                status_code=404,
+                code=ErrorCode.EXPERIMENT_NOT_FOUND,
+                message=f"Эксперимент '{experiment_id}' не найден",
+            )
+
+        # 1.1 Проверяем наличие пользователя
+        user = await self.user_repo.get(user_id)
+        if user is None:
+            raise ApiHTTPException(
+                status_code=404,
+                code=ErrorCode.USER_NOT_FOUND,
+                message=f"Пользователь '{user_id}' не найден",
+            )
+
+        # 1.2 Проверяем статус эксперимента
+        if experiment.status != ExperimentStatus.APPROVED:
+            raise ApiHTTPException(
+                status_code=400,
+                code=ErrorCode.BAD_REQUEST,
+                message="Эксперимент должен быть в статусе APPROVED для запуска",
+            )
+
+        # 1.3 Проверяем права пользователя на запуск
+        if experiment.created_by_id != user_id:
+            raise ApiHTTPException(
+                status_code=403,
+                code=ErrorCode.FORBIDDEN,
+                message="У вас нет прав на запуск этого эксперимента",
+            )
+
+        # 2. Проверяем достаточно ли аппрувов
         is_enough, current, required = await self.approval_service.check_approval_status(
             experiment_id, experiment.created_by_id
         )
@@ -257,7 +328,7 @@ class ExperimentService:
                 message=f"Недостаточно одобрений для запуска ({current}/{required})",
             )
 
-        # 2. Проверяем нет ли уже активного эксперимента для этого флага
+        # 3. Проверяем нет ли уже активного эксперимента для этого флага
         if await self.experiment_repo.has_active_for_flag(
             experiment.flag_key, exclude_id=experiment.id
         ):
@@ -271,28 +342,46 @@ class ExperimentService:
         experiment.started_at = datetime.utcnow()
         await self.experiment_repo.update(experiment)
 
-    async def pause_experiment(self, experiment_id: str) -> None:
+    async def pause_experiment(self, experiment_id: str, user_id: str) -> None:
         """Приостановить эксперимент (перевод из ACTIVE в PAUSED).
 
         Args:
             experiment_id: ID эксперимента
+            user_id: ID пользователя, приостанавливающего эксперимент
         """
+
         experiment = await self.get_experiment(experiment_id)
+
+        if experiment.created_by_id != user_id:
+            raise ApiHTTPException(
+                status_code=403,
+                code=ErrorCode.FORBIDDEN,
+                message="У вас нет прав на приостановку этого эксперимента",
+            )
+
         self._transition(experiment, ExperimentStatus.PAUSED)
         await self.experiment_repo.update(experiment)
 
-    async def resume_experiment(self, experiment_id: str) -> None:
+    async def resume_experiment(self, experiment_id: str, user_id: str) -> None:
         """Возобновить эксперимент (перевод из PAUSED в ACTIVE).
 
         Args:
             experiment_id: ID эксперимента
+            user_id: ID пользователя, возобновляющего эксперимент
 
         Raises:
             ApiHTTPException: Если уже есть другой активный эксперимент для этого флага
         """
         experiment = await self.get_experiment(experiment_id)
 
-        # 1. Проверяем нет ли уже активного эксперимента для этого флага
+        if experiment.created_by_id != user_id:
+            raise ApiHTTPException(
+                status_code=403,
+                code=ErrorCode.FORBIDDEN,
+                message="У вас нет прав на возобновление этого эксперимента",
+            )
+
+        # Проверяем нет ли уже активного эксперимента для этого флага
         if await self.experiment_repo.has_active_for_flag(
             experiment.flag_key, exclude_id=experiment.id
         ):
@@ -305,13 +394,22 @@ class ExperimentService:
         self._transition(experiment, ExperimentStatus.ACTIVE)
         await self.experiment_repo.update(experiment)
 
-    async def finish_experiment(self, experiment_id: str) -> None:
+    async def finish_experiment(self, experiment_id: str, user_id: str) -> None:
         """Завершить эксперимент (перевод из ACTIVE/PAUSED в FINISHED).
 
         Args:
             experiment_id: ID эксперимента
+            user_id: ID пользователя, завершающего эксперимент
         """
         experiment = await self.get_experiment(experiment_id)
+
+        if experiment.created_by_id != user_id:
+            raise ApiHTTPException(
+                status_code=403,
+                code=ErrorCode.FORBIDDEN,
+                message="У вас нет прав на завершение этого эксперимента",
+            )
+
         self._transition(experiment, ExperimentStatus.FINISHED)
         experiment.finished_at = datetime.utcnow()
         await self.experiment_repo.update(experiment)
