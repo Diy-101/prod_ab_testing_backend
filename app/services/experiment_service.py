@@ -236,13 +236,11 @@ class ExperimentService:
             await self.experiment_repo.update(experiment)
             raise
 
-    async def launch_experiment(self, experiment_id: str, experimenter_id: str) -> None:
+    async def launch_experiment(self, experiment_id: str) -> None:
         """Запустить эксперимент (перевод из APPROVED в ACTIVE).
 
         Args:
             experiment_id: ID эксперимента
-            experimenter_id: ID пользователя, запускающего эксперимент
-
         Raises:
             ApiHTTPException: Если недостаточно одобрений или уже есть активный эксперимент
         """
@@ -250,7 +248,7 @@ class ExperimentService:
 
         # 1. Проверяем достаточно ли аппрувов
         is_enough, current, required = await self.approval_service.check_approval_status(
-            experiment_id, experimenter_id
+            experiment_id, experiment.created_by_id
         )
         if not is_enough:
             raise ApiHTTPException(
