@@ -96,7 +96,7 @@ async def launch_experiment(
     Требуется роль: EXPERIMENTER
     """
     service = ExperimentService(db)
-    await service.launch_experiment(experiment_id, user.id)
+    await service.launch_experiment(experiment_id)
 
 
 @router.post("/{experiment_id}/pause", status_code=204)
