@@ -4,7 +4,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.db import get_db
 from app.core.dependencies import require_role
 from app.models.user import User, UserRole
-from app.schemas.experiment import ExperimentCreate, ExperimentResponse, ExperimentUpdate
+from app.schemas.experiment import (
+    ExperimentCreate,
+    ExperimentFinish,
+    ExperimentResponse,
+    ExperimentUpdate,
+)
 from app.services.experiment_service import ExperimentService
 
 router = APIRouter(prefix="/experiments", tags=["Experiments"])
@@ -130,6 +135,7 @@ async def resume_experiment(
 @router.post("/{experiment_id}/finish", status_code=204)
 async def finish_experiment(
     experiment_id: str,
+    finish_data: ExperimentFinish,
     user: User = Depends(require_role(UserRole.EXPERIMENTER)),
     db: AsyncSession = Depends(get_db),
 ) -> None:
@@ -138,4 +144,18 @@ async def finish_experiment(
     Требуется роль: EXPERIMENTER
     """
     service = ExperimentService(db)
-    await service.finish_experiment(experiment_id, user.id)
+    await service.finish_experiment(experiment_id, user.id, finish_data)
+
+
+@router.post("/{experiment_id}/archive", status_code=204)
+async def archive_experiment(
+    experiment_id: str,
+    user: User = Depends(require_role(UserRole.EXPERIMENTER)),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    """Архивировать эксперимент (FINISHED/REJECTED -> ARCHIVED).
+
+    Требуется роль: EXPERIMENTER
+    """
+    service = ExperimentService(db)
+    await service.archive_experiment(experiment_id, user.id)

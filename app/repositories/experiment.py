@@ -38,7 +38,7 @@ class ExperimentRepository(BaseRepository[Experiment]):
         """
         query = select(Experiment).where(
             Experiment.flag_key == flag_key,
-            Experiment.status == ExperimentStatus.ACTIVE,
+            Experiment.status.in_([ExperimentStatus.ACTIVE, ExperimentStatus.PAUSED]),
         )
         if exclude_id:
             query = query.where(Experiment.id != exclude_id)

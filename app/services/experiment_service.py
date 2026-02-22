@@ -5,11 +5,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ApiHTTPException, ErrorCode
 from app.models import UserRole
-from app.models.experiment import Experiment, Variant
+from app.models.experiment import Experiment, ExperimentHistory, Variant
 from app.repositories.experiment import ExperimentRepository
 from app.repositories.feature_flag import FeatureFlagRepository
 from app.repositories.user import UserRepository
-from app.schemas.experiment import ExperimentCreate, ExperimentStatus, ExperimentUpdate
+from app.schemas.experiment import (
+    ExperimentCreate,
+    ExperimentFinish,
+    ExperimentStatus,
+    ExperimentUpdate,
+)
 from app.services.approval_service import ApprovalService
 
 ALLOWED_TRANSITIONS = {
@@ -18,8 +23,9 @@ ALLOWED_TRANSITIONS = {
     ExperimentStatus.APPROVED: {ExperimentStatus.ACTIVE},
     ExperimentStatus.ACTIVE: {ExperimentStatus.PAUSED, ExperimentStatus.FINISHED},
     ExperimentStatus.PAUSED: {ExperimentStatus.ACTIVE, ExperimentStatus.FINISHED},
-    ExperimentStatus.FINISHED: set(),
-    ExperimentStatus.REJECTED: set(),
+    ExperimentStatus.FINISHED: {ExperimentStatus.ARCHIVED},
+    ExperimentStatus.REJECTED: {ExperimentStatus.ARCHIVED},
+    ExperimentStatus.ARCHIVED: set(),
 }
 
 
@@ -125,13 +131,25 @@ class ExperimentService:
                 message="Эксперимент должен содержать варианты",
             )
 
+        # 4.1 Проверить ровно один контрольный вариант
+        control_count = sum(1 for v in data.variants if v.is_control)
+        if control_count != 1:
+            raise ApiHTTPException(
+                status_code=400,
+                code=ErrorCode.BAD_REQUEST,
+                message="Эксперимент должен содержать ровно один контрольный вариант (is_control=True)",
+            )
+
         # 5. Создать эксперимент
         experiment = Experiment(
             id=str(uuid.uuid4()),
             name=data.name,
+            version=1,
             flag_key=data.flag_key,
             traffic_percentage=data.traffic_percentage,
             targeting_rules=data.targeting_rules,
+            target_metrics=data.target_metrics,
+            auxiliary_metrics=data.auxiliary_metrics,
             salt=uuid.uuid4().hex,
             created_by_id=creator_id,
         )
@@ -144,6 +162,7 @@ class ExperimentService:
                 name=v.name,
                 value=v.value,
                 weight=v.weight,
+                is_control=v.is_control,
             )
             for v in data.variants
         ]
@@ -151,6 +170,27 @@ class ExperimentService:
 
         # Сохраняем в транзакции
         await self.experiment_repo.create(experiment)
+
+        # 7. Сохранить историю
+        config = {
+            "name": experiment.name,
+            "traffic_percentage": experiment.traffic_percentage,
+            "targeting_rules": experiment.targeting_rules,
+            "target_metrics": experiment.target_metrics,
+            "auxiliary_metrics": experiment.auxiliary_metrics,
+            "variants": [
+                {"name": v.name, "value": v.value, "weight": v.weight, "is_control": v.is_control}
+                for v in data.variants
+            ],
+        }
+        history = ExperimentHistory(
+            experiment_id=experiment.id,
+            version=experiment.version,
+            config=config,
+        )
+        self.db.add(history)
+        await self.db.commit()
+
         return await self.get_experiment(experiment.id)
 
     async def get_experiment(self, experiment_id: str) -> Experiment:
@@ -227,9 +267,31 @@ class ExperimentService:
         if data.targeting_rules is not None:
             experiment.targeting_rules = data.targeting_rules
             updated = True
+        if data.target_metrics is not None:
+            experiment.target_metrics = data.target_metrics
+            updated = True
+        if data.auxiliary_metrics is not None:
+            experiment.auxiliary_metrics = data.auxiliary_metrics
+            updated = True
 
         if updated:
+            experiment.version += 1
             experiment = await self.experiment_repo.update(experiment)
+
+            config = {
+                "name": experiment.name,
+                "traffic_percentage": experiment.traffic_percentage,
+                "targeting_rules": experiment.targeting_rules,
+                "target_metrics": experiment.target_metrics,
+                "auxiliary_metrics": experiment.auxiliary_metrics,
+            }
+            history = ExperimentHistory(
+                experiment_id=experiment.id,
+                version=experiment.version,
+                config=config,
+            )
+            self.db.add(history)
+            await self.db.commit()
 
         return await self.get_experiment(experiment.id)
 
@@ -394,12 +456,15 @@ class ExperimentService:
         self._transition(experiment, ExperimentStatus.ACTIVE)
         await self.experiment_repo.update(experiment)
 
-    async def finish_experiment(self, experiment_id: str, user_id: str) -> None:
+    async def finish_experiment(
+        self, experiment_id: str, user_id: str, finish_data: ExperimentFinish
+    ) -> None:
         """Завершить эксперимент (перевод из ACTIVE/PAUSED в FINISHED).
 
         Args:
             experiment_id: ID эксперимента
             user_id: ID пользователя, завершающего эксперимент
+            finish_data: Данные о завершении (резолюция, победитель, комментарий)
         """
         experiment = await self.get_experiment(experiment_id)
 
@@ -412,4 +477,21 @@ class ExperimentService:
 
         self._transition(experiment, ExperimentStatus.FINISHED)
         experiment.finished_at = datetime.utcnow()
+        experiment.resolution = finish_data.resolution
+        experiment.winner_variant_id = finish_data.winner_variant_id
+        experiment.finish_comment = finish_data.finish_comment
+        await self.experiment_repo.update(experiment)
+
+    async def archive_experiment(self, experiment_id: str, user_id: str) -> None:
+        """Архивировать эксперимент (перевод из FINISHED/REJECTED в ARCHIVED)."""
+        experiment = await self.get_experiment(experiment_id)
+
+        if experiment.created_by_id != user_id:
+            raise ApiHTTPException(
+                status_code=403,
+                code=ErrorCode.FORBIDDEN,
+                message="У вас нет прав на архивацию этого эксперимента",
+            )
+
+        self._transition(experiment, ExperimentStatus.ARCHIVED)
         await self.experiment_repo.update(experiment)
