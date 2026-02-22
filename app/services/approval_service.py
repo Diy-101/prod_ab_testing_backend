@@ -32,12 +32,15 @@ class ApprovalService:
             return [
                 approver.id for approver in approver_group.approvers
             ], approver_group.min_approvals_required
-        else:
+
+        admins = await self.user_repo.get_admins()
+        if not admins:
             raise ApiHTTPException(
                 status_code=404,
                 code=ErrorCode.APPROVAL_NOT_FOUND,
-                message="Нет доступных аппруверов для этого экспериментатора",
+                message="Нет доступных аппруверов",
             )
+        return [admin.id for admin in admins], len(admins)
 
     async def request_approval(self, experiment_id: str, experimenter_id: str) -> list[Approval]:
         """Создать запросы на одобрение для эксперимента.
