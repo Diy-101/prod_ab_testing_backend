@@ -1,7 +1,7 @@
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.user import User
+from app.models.user import User, UserRole
 from app.repositories.base import BaseRepository
 
 
@@ -22,4 +22,9 @@ class UserRepository(BaseRepository[User]):
     async def get_active_users(self) -> list[User]:
         """Получить всех активных пользователей."""
         result = await self.db.execute(select(User).where(User.is_active == True))  # noqa: E712
+        return list(result.scalars().all())
+
+    async def get_admins(self) -> list[User]:
+        """Получить всех администраторов."""
+        result = await self.db.execute(select(User).where(User.role == UserRole.ADMIN))
         return list(result.scalars().all())
