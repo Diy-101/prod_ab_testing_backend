@@ -47,9 +47,6 @@ class Experiment(Base):
     )
     started_at: Mapped[datetime | None] = mapped_column(nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(nullable=True)
-    approver_group_id: Mapped[str] = mapped_column(
-        String(36), ForeignKey("approver_groups.id"), nullable=False, index=True
-    )
     # Relationships
     variants: Mapped[list["Variant"]] = relationship(
         "Variant", back_populates="experiment", cascade="all, delete-orphan"
