@@ -5,6 +5,11 @@ from pydantic import BaseModel, EmailStr, Field
 from app.models.user import UserRole
 
 
+class Login(BaseModel):
+    email: EmailStr
+    password: str
+
+
 class UserBase(BaseModel):
     email: EmailStr
     role: UserRole = UserRole.VIEWER
