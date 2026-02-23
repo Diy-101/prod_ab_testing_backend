@@ -1,4 +1,4 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, StrictBool, StrictFloat, StrictInt, StrictStr
 
 from app.core.exceptions import FlagError
 
@@ -10,7 +10,7 @@ class DecideRequest(BaseModel):
 
 
 class FlagDecision(BaseModel):
-    value: str
+    value: StrictStr | StrictInt | StrictFloat | StrictBool
     decision_id: str
     experiment_id: str | None = None
     variant_id: str | None = None
