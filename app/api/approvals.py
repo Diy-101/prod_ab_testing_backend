@@ -60,3 +60,21 @@ async def reject_experiment(
         experiment_id, current_user.id, action.comment
     )
     return approval
+
+
+@router.post("/{experiment_id}/request-changes", response_model=ApprovalResponse)
+async def request_changes(
+    experiment_id: str,
+    action: ApprovalAction,
+    current_user: User = Depends(require_role(UserRole.APPROVER)),
+    db: AsyncSession = Depends(get_db),
+):
+    """Запросить доработки по эксперименту.
+
+    Требуется роль: APPROVER
+    """
+    approval_service = ApprovalService(db)
+    approval = await approval_service.request_changes(
+        experiment_id, current_user.id, action.comment
+    )
+    return approval
