@@ -67,7 +67,7 @@ async def update_flag(
     _: User = Depends(require_role(UserRole.EXPERIMENTER)),
     db: AsyncSession = Depends(get_db),
 ) -> FeatureFlagResponse:
-    """Обновить feature flag.
+    """Обновить значение по умолчанию feature flag.
 
     Требуется роль: EXPERIMENTER
     """
