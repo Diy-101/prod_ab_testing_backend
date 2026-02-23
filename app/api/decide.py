@@ -13,6 +13,10 @@ router = APIRouter(prefix="/decide", tags=["Decide"])
 
 @router.post("", response_model=DecideResponse)
 async def decide(request: DecideRequest, db: AsyncSession = Depends(get_db)) -> JSONResponse:
+    """Принять решение по событию.
+
+    Требуется роль: не требуется
+    """
     service = DecisionService(db)
     response, status_code = await service.decide(request)
     return JSONResponse(status_code=status_code, content=response.model_dump())
