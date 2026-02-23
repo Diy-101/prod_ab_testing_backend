@@ -10,8 +10,7 @@ from app.models.user import User, UserRole
 from app.repositories.user import UserRepository
 from app.schemas.user import Token, TokenData, UserCreate
 
-# Password hashing context
-pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+pwd_context = CryptContext(schemes=["bcrypt_sha256"], deprecated="auto")
 
 
 class AuthService:
