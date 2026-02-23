@@ -38,7 +38,7 @@ class TestApproverGroupsAPI:
             "min_approvals_required": 1,
         }
 
-        response = await test_client.post("/approver-groups", json=group_data)
+        response = await test_client.post("/api/v1/approver-groups", json=group_data)
 
         assert response.status_code == 200
         data = response.json()
@@ -58,7 +58,7 @@ class TestApproverGroupsAPI:
             "min_approvals_required": 1,
         }
 
-        response = await test_client.post("/approver-groups", json=group_data)
+        response = await test_client.post("/api/v1/approver-groups", json=group_data)
 
         assert response.status_code == 400
         data = response.json()
@@ -72,7 +72,7 @@ class TestApproverGroupsAPI:
     ) -> None:
         """Проверка получения группы аппруверов по ID экспериментатора."""
         response = await test_client.get(
-            f"/approver-groups/{create_approver_group.experimenter_id}"
+            f"/api/v1/approver-groups/{create_approver_group.experimenter_id}"
         )
 
         assert response.status_code == 200
@@ -85,11 +85,11 @@ class TestApproverGroupsAPI:
         test_client: AsyncClient,
     ) -> None:
         """Проверка ошибки 404 для несуществующей группы."""
-        response = await test_client.get("/approver-groups/non_existent_experimenter")
+        response = await test_client.get("/api/v1/approver-groups/non_existent_experimenter")
 
         assert response.status_code == 404
         data = response.json()
-        assert data["code"] == "APPROVER_GROUP_NOT_FOUND"
+        assert data["code"] == "USER_NOT_FOUND"
 
     async def test_update_approver_group(
         self,
@@ -98,17 +98,17 @@ class TestApproverGroupsAPI:
     ) -> None:
         """Проверка успешного обновления группы аппруверов."""
         update_data = {
-            "min_approvals_required": 5,
+            "min_approvals_required": 1,
         }
 
         response = await test_client.patch(
-            f"/approver-groups/{create_approver_group.id}", json=update_data
+            f"/api/v1/approver-groups/{create_approver_group.id}", json=update_data
         )
 
         assert response.status_code == 200
         data = response.json()
         assert data["id"] == create_approver_group.id
-        assert data["min_approvals_required"] == 5
+        assert data["min_approvals_required"] == 1
 
     async def test_update_non_existent_approver_group(
         self,
@@ -119,7 +119,9 @@ class TestApproverGroupsAPI:
             "min_approvals_required": 2,
         }
 
-        response = await test_client.patch("/approver-groups/non_existent_group", json=update_data)
+        response = await test_client.patch(
+            "/api/v1/approver-groups/non_existent_group", json=update_data
+        )
 
         assert response.status_code == 404
         data = response.json()

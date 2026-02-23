@@ -1,10 +1,10 @@
 from collections.abc import AsyncGenerator
-from datetime import datetime
 from unittest.mock import AsyncMock, patch
 
 import pytest
 from fastapi import FastAPI
 from httpx import AsyncClient
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.api import main_router
@@ -49,9 +49,10 @@ async def async_db_session() -> AsyncGenerator[AsyncSession, None]:
     async with async_session_maker() as session:
         yield session
 
-    # Очистка: удаляем таблицу
+    # Очистка: полный сброс схемы (есть циклические FK)
     async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.drop_all)
+        await conn.execute(text("DROP SCHEMA public CASCADE"))
+        await conn.execute(text("CREATE SCHEMA public"))
 
     await engine.dispose()
 
@@ -69,9 +70,10 @@ def sample_flag_data() -> FeatureFlagCreate:
 
 @pytest.fixture
 async def create_admin(async_db_session: AsyncSession) -> User:
+    import uuid
 
     user = User(
-        email="fjoewoj@feoi.ru",
+        email=f"admin_{uuid.uuid4()}@example.com",
         hashed_password="hashed_password",
         role=UserRole.ADMIN,
     )
@@ -136,18 +138,59 @@ async def create_pending_experiment(
     create_approver_group: ApproverGroup,
 ) -> Experiment:
     """Создает эксперимент, ожидающий подтверждения."""
+    from app.models.experiment import ExperimentVersion, Variant
+    from app.models.metric import Metric, MetricType
+
+    metric = Metric(
+        name="metric-main",
+        metric_type=MetricType.COUNT,
+        clickhouse_query_template="SELECT 1 AS user_value, 1 AS event_value, 'v' AS variant_id",
+        higher_is_bad=False,
+        requires_exposure=False,
+        use_first_exposure_only=False,
+        event_type_filter=[],
+    )
+    async_db_session.add(metric)
+    await async_db_session.flush()
+
     experiment = Experiment(
         name="Integration Test Experiment",
         description="Integration Test Experiment Description",
         flag_key=created_flag.key,
         created_by_id=create_experimenter.id,
-        status=ExperimentStatus.PENDING_APPROVAL,
-        salt="random_salt_123",
-        approver_group_id=create_approver_group.id,
-        started_at=datetime.utcnow(),
-        finished_at=datetime.utcnow(),
     )
     async_db_session.add(experiment)
+    await async_db_session.flush()
+
+    version = ExperimentVersion(
+        experiment_id=experiment.id,
+        version=1,
+        status=ExperimentStatus.PENDING_APPROVAL,
+        traffic_percentage=100,
+        targeting_rules=None,
+        target_metric_id=metric.id,
+        salt="random_salt_123",
+        created_by_id=create_experimenter.id,
+    )
+    version.variants = [
+        Variant(
+            name="A",
+            value=created_flag.default_value,
+            weight=50,
+            is_control=True,
+        ),
+        Variant(
+            name="B",
+            value="false",
+            weight=50,
+            is_control=False,
+        ),
+    ]
+
+    async_db_session.add(version)
+    await async_db_session.flush()
+
+    experiment.current_version = version
     await async_db_session.commit()
     await async_db_session.refresh(experiment)
     return experiment
@@ -169,6 +212,7 @@ async def create_pending_approval(
     async_db_session.add(approval)
     await async_db_session.commit()
     await async_db_session.refresh(approval)
+    await async_db_session.refresh(approval, attribute_names=["experiment"])
     return approval
 
 

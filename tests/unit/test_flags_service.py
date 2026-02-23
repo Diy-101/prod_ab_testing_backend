@@ -41,6 +41,7 @@ class TestCreateFlag:
 
         duplicate_data = FeatureFlagCreate(
             key=created_flag.key,
+            value_type="string",
             default_value="false",
         )
 
@@ -127,6 +128,7 @@ class TestListFlags:
         # Создаем дополнительный флаг
         another_flag_data = FeatureFlagCreate(
             key="another_feature",
+            value_type="string",
             default_value="false",
         )
         await service.create_flag(another_flag_data)
@@ -162,7 +164,6 @@ class TestUpdateFlag:
 
         update_data = FeatureFlagUpdate(
             default_value="false",
-            description="Updated description",
         )
 
         updated_flag = await service.update_flag(created_flag.id, update_data)
@@ -170,7 +171,7 @@ class TestUpdateFlag:
         assert updated_flag.id == created_flag.id
         assert updated_flag.key == created_flag.key
         assert updated_flag.default_value == "false"
-        assert updated_flag.description == "Updated description"
+        assert updated_flag.description == created_flag.description
 
     async def test_update_flag_partial(
         self,

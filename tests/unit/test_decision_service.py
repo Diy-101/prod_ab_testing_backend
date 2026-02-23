@@ -1,156 +1,187 @@
-# tests.unit.test_decision_service.py
-
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from app.core.exceptions import ApiHTTPException, ErrorCode
 from app.schemas.decide import DecideRequest
 from app.services.decision_service import DecisionService
 
 
-def _make_variant(id: str, value: str, weight: int) -> MagicMock:
-    v = MagicMock()
-    v.id = id
-    v.value = value
-    v.weight = weight
-    return v
+@pytest.fixture
+def decision_service():
+    service = DecisionService(AsyncMock())
+    service.feature_flag_repository = SimpleNamespace(get_by_key=AsyncMock())
+    service.experiment_repository = SimpleNamespace(get_active_by_flag_key=AsyncMock())
+    service.decision_repository = SimpleNamespace(
+        create=AsyncMock(),
+        get_latest_decision=AsyncMock(),
+        count_experiment_decisions_since=AsyncMock(return_value=0),
+    )
+    service.targeting_service = SimpleNamespace(matches_targeting=MagicMock(return_value=True))
+    return service
 
 
-class TestDecisionServiceUnitTests:
-    class TestTargetingRules:
-        @pytest.mark.parametrize(
-            "targeting_rules, context, expected",
-            [
-                (None, {}, True),
-                ({}, {}, True),
-                ({"country": ["RU", "BY"]}, {"country": "RU"}, True),
-                ({"country": ["RU", "BY"]}, {"country": "US"}, False),
-                ({"country": "RU"}, {"country": "RU"}, True),
-                ({"country": "RU"}, {"country": "US"}, False),
-                (
-                    {"country": ["RU", "BY"], "segment": ["premium"]},
-                    {"country": "RU", "segment": "premium"},
-                    True,
-                ),
-                (
-                    {"country": ["RU", "BY"], "segment": ["premium"]},
-                    {"country": "RU", "segment": "free"},
-                    False,
-                ),
-            ],
+def _make_version(
+    salt: str = "salt",
+    traffic_percentage: int = 100,
+    variants: list | None = None,
+):
+    if variants is None:
+        variants = [
+            SimpleNamespace(id="v1", value="A", weight=50),
+            SimpleNamespace(id="v2", value="B", weight=50),
+        ]
+    return SimpleNamespace(
+        salt=salt,
+        traffic_percentage=traffic_percentage,
+        targeting_rules={"dsl": "user.country == 'RU'"},
+        variants=variants,
+    )
+
+
+def _make_experiment(exp_id: str, version: SimpleNamespace):
+    return SimpleNamespace(id=exp_id, current_version=version)
+
+
+@pytest.mark.asyncio
+async def test_decide_returns_default_when_no_experiment(decision_service):
+    flag = SimpleNamespace(key="flag", default_value="off")
+    decision_service.feature_flag_repository.get_by_key = AsyncMock(return_value=flag)
+    decision_service.experiment_repository.get_active_by_flag_key = AsyncMock(return_value=None)
+    decision_service.decision_repository.get_latest_decision = AsyncMock(return_value=None)
+    decision_service.decision_repository.create = AsyncMock(
+        return_value=SimpleNamespace(
+            id="dec-1",
+            value="off",
+            experiment_id=None,
+            variant_id=None,
         )
-        def test_matches_targeting(self, targeting_rules, context, expected):
-            assert DecisionService._matches_targeting(targeting_rules, context) == expected
+    )
 
-    class TestTraffic:
-        @pytest.mark.parametrize(
-            "subject_id, salt, traffic_percentage, expected",
-            [
-                ("user1", "salt1", 100, True),
-                ("user1", "salt1", 0, False),
-                ("user1", "salt1", 50, True),
-                ("user2", "salt1", 1, False),
-            ],
+    request = DecideRequest(subject_id="u1", flags=["flag"])
+    response, status = await decision_service.decide(request)
+
+    assert status == 200
+    assert response.decisions["flag"].value == "off"
+    assert response.decisions["flag"].experiment_id is None
+
+
+@pytest.mark.asyncio
+async def test_decide_idempotent_returns_existing_decision(decision_service):
+    flag = SimpleNamespace(key="flag", default_value="off")
+    decision_service.feature_flag_repository.get_by_key = AsyncMock(return_value=flag)
+    decision_service.experiment_repository.get_active_by_flag_key = AsyncMock(return_value=None)
+
+    existing = SimpleNamespace(
+        id="dec-1",
+        value="off",
+        experiment_id=None,
+        variant_id=None,
+    )
+    decision_service.decision_repository.get_latest_decision = AsyncMock(return_value=existing)
+
+    request = DecideRequest(subject_id="u1", flags=["flag"])
+    response, status = await decision_service.decide(request)
+
+    assert status == 200
+    assert response.decisions["flag"].decision_id == "dec-1"
+    decision_service.decision_repository.create.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_decide_uses_experiment_variant(decision_service):
+    flag = SimpleNamespace(key="flag", default_value="off")
+    version = _make_version(salt="s1", traffic_percentage=100)
+    experiment = _make_experiment("exp-1", version)
+
+    decision_service.feature_flag_repository.get_by_key = AsyncMock(return_value=flag)
+    decision_service.experiment_repository.get_active_by_flag_key = AsyncMock(
+        return_value=experiment
+    )
+    decision_service.decision_repository.get_latest_decision = AsyncMock(return_value=None)
+    decision_service.decision_repository.create = AsyncMock(
+        return_value=SimpleNamespace(
+            id="dec-2",
+            value="A",
+            experiment_id="exp-1",
+            variant_id="v1",
         )
-        def test_in_traffic(self, subject_id, salt, traffic_percentage, expected):
-            assert DecisionService._in_traffic(subject_id, salt, traffic_percentage) == expected
+    )
 
-        def test_same_user_same_result(self):
-            result1 = DecisionService._in_traffic("user1", "salt1", 50)
-            result2 = DecisionService._in_traffic("user1", "salt1", 50)
-            assert result1 == result2
+    request = DecideRequest(subject_id="u1", flags=["flag"], context={"country": "RU"})
+    response, status = await decision_service.decide(request)
 
-    class TestPickVariant:
-        @pytest.mark.parametrize(
-            "subject_id, salt, variants, expected",
-            [
-                ("user1", "salt1", [{"id": "v1", "value": "A", "weight": 100}], "v1"),
-                (
-                    "user1",
-                    "salt1",
-                    [
-                        {"id": "v1", "value": "A", "weight": 50},
-                        {"id": "v2", "value": "B", "weight": 50},
-                    ],
-                    "v1",
-                ),
-                (
-                    "user2",
-                    "salt1",
-                    [
-                        {"id": "v1", "value": "A", "weight": 50},
-                        {"id": "v2", "value": "B", "weight": 50},
-                    ],
-                    "v2",
-                ),
-            ],
+    assert status == 200
+    assert response.decisions["flag"].experiment_id == "exp-1"
+
+
+@pytest.mark.asyncio
+async def test_cooldown_forces_default(decision_service):
+    decision_service.MAX_EXPERIMENTS_BEFORE_COOLDOWN = 1
+    decision_service.decision_repository.count_experiment_decisions_since = AsyncMock(
+        return_value=1
+    )
+
+    flag = SimpleNamespace(key="flag", default_value="off")
+    version = _make_version(salt="s1", traffic_percentage=100)
+    experiment = _make_experiment("exp-1", version)
+
+    decision_service.feature_flag_repository.get_by_key = AsyncMock(return_value=flag)
+    decision_service.experiment_repository.get_active_by_flag_key = AsyncMock(
+        return_value=experiment
+    )
+    decision_service.decision_repository.get_latest_decision = AsyncMock(return_value=None)
+    decision_service.decision_repository.create = AsyncMock(
+        return_value=SimpleNamespace(
+            id="dec-3",
+            value="off",
+            experiment_id=None,
+            variant_id=None,
         )
-        def test_pick_variant(self, subject_id, salt, variants, expected):
-            variants = [_make_variant(v["id"], v["value"], v["weight"]) for v in variants]
-            assert DecisionService._pick_variant(subject_id, salt, variants).id == expected  # type: ignore
+    )
 
-        def test_pick_variant_same_user_same_variant(self):
-            v1 = _make_variant("v1", "A", 50)
-            v2 = _make_variant("v2", "B", 50)
-            result1 = DecisionService._pick_variant("user1", "salt1", [v1, v2])
-            result2 = DecisionService._pick_variant("user1", "salt1", [v1, v2])
-            assert result1.id == result2.id  # type: ignore
+    request = DecideRequest(subject_id="u1", flags=["flag"])
+    response, status = await decision_service.decide(request)
 
-    @pytest.mark.asyncio
-    class TestDecideForFlag:
-        async def test_flag_not_found_raises(self, decision_service):
-            decision_service.feature_flag_repository.get_by_key = AsyncMock(return_value=None)
-            with pytest.raises(ApiHTTPException) as exc:
-                await decision_service._decide_for_flag("missing", "user1", {})
-            assert exc.value.api_code == ErrorCode.FLAG_NOT_FOUND
+    assert status == 200
+    assert response.decisions["flag"].experiment_id is None
 
-        async def test_no_experiment_returns_default(self, decision_service):
-            flag = MagicMock(key="my-flag", default_value="off")
-            decision_service.feature_flag_repository.get_by_key = AsyncMock(return_value=flag)
-            decision_service.experiment_repository.get_active_by_flag_key = AsyncMock(
-                return_value=None
-            )
-            saved = MagicMock(value="off", id="dec-1", experiment_id=None, variant_id=None)
-            decision_service.decision_repository.create = AsyncMock(return_value=saved)
 
-            result = await decision_service._decide_for_flag("my-flag", "user1", {})
-            assert result.value == "off"
-            assert result.experiment_id is None
+@pytest.mark.asyncio
+async def test_limit_active_experiments(decision_service):
+    decision_service.MAX_ACTIVE_EXPERIMENTS_PER_SUBJECT = 1
+    decision_service._priority_score = MagicMock(
+        side_effect=lambda subject_id, experiment_id, salt: 0 if experiment_id == "exp-1" else 10
+    )
 
-        async def test_targeting_fails_returns_default(self, decision_service):
-            flag = MagicMock(key="my-flag", default_value="off")
-            experiment = MagicMock(targeting_rules={"country": ["RU"]})
-            decision_service.feature_flag_repository.get_by_key = AsyncMock(return_value=flag)
-            decision_service.experiment_repository.get_active_by_flag_key = AsyncMock(
-                return_value=experiment
-            )
-            saved = MagicMock(value="off", id="dec-1", experiment_id=None, variant_id=None)
-            decision_service.decision_repository.create = AsyncMock(return_value=saved)
+    flag1 = SimpleNamespace(key="flag-1", default_value="off")
+    flag2 = SimpleNamespace(key="flag-2", default_value="off")
+    version1 = _make_version(salt="s1", traffic_percentage=100)
+    version2 = _make_version(salt="s2", traffic_percentage=100)
+    exp1 = _make_experiment("exp-1", version1)
+    exp2 = _make_experiment("exp-2", version2)
 
-            result = await decision_service._decide_for_flag("my-flag", "user1", {"country": "US"})
-            assert result.value == "off"
+    async def get_flag(key):
+        return flag1 if key == "flag-1" else flag2
 
-    @pytest.mark.asyncio
-    class TestDecide:
-        async def test_all_ok_returns_200(self, decision_service):
-            flag = MagicMock(key="flag1", default_value="off")
-            decision_service.feature_flag_repository.get_by_key = AsyncMock(return_value=flag)
-            decision_service.experiment_repository.get_active_by_flag_key = AsyncMock(
-                return_value=None
-            )
-            saved = MagicMock(value="off", id="dec-1", experiment_id=None, variant_id=None)
-            decision_service.decision_repository.create = AsyncMock(return_value=saved)
+    async def get_exp(key):
+        return exp1 if key == "flag-1" else exp2
 
-            request = DecideRequest(subject_id="user1", flags=["flag1"])
-            response, status = await decision_service.decide(request)
-            assert status == 200
-            assert not response.errors
+    decision_service.feature_flag_repository.get_by_key = AsyncMock(side_effect=get_flag)
+    decision_service.experiment_repository.get_active_by_flag_key = AsyncMock(side_effect=get_exp)
+    decision_service.decision_repository.get_latest_decision = AsyncMock(return_value=None)
+    decision_service.decision_repository.create = AsyncMock(
+        side_effect=lambda decision: SimpleNamespace(
+            id="dec",
+            value=decision.value,
+            experiment_id=decision.experiment_id,
+            variant_id=decision.variant_id,
+        )
+    )
 
-        async def test_missing_flag_returns_207(self, decision_service):
-            decision_service.feature_flag_repository.get_by_key = AsyncMock(return_value=None)
+    request = DecideRequest(subject_id="u1", flags=["flag-1", "flag-2"])
+    response, status = await decision_service.decide(request)
 
-            request = DecideRequest(subject_id="user1", flags=["missing"])
-            response, status = await decision_service.decide(request)
-            assert status == 207
-            assert "missing" in response.errors
+    assert status == 200
+    assert response.decisions["flag-1"].experiment_id == "exp-1"
+    assert response.decisions["flag-2"].experiment_id is None

@@ -28,8 +28,8 @@ class TestApprovalService:
     @pytest.mark.asyncio
     async def test_get_eligible_approvers_not_found_negative(self, approval_service):
         """Негативный тест: нет доступных аппруверов (Критерий B8-1)."""
-        # Важно! Метод - AsyncMock
         approval_service.approver_group_repo.get_by_experimenter_id = AsyncMock(return_value=None)
+        approval_service.user_repo.get_admins = AsyncMock(return_value=[])
 
         with pytest.raises(ApiHTTPException) as exc_info:
             await approval_service.get_eligible_approvers("exp_1")
@@ -65,9 +65,10 @@ class TestApprovalService:
         )
         approval_service.approval_repo.update = AsyncMock(return_value=mock_approval)
 
-        mock_experiment = Experiment(
-            id="exp_id", created_by_id="user_1", status=ExperimentStatus.PENDING_APPROVAL
-        )
+        mock_experiment = MagicMock(spec=Experiment)
+        mock_experiment.id = "exp_id"
+        mock_experiment.created_by_id = "user_1"
+        mock_experiment.current_version = MagicMock(status=ExperimentStatus.PENDING_APPROVAL)
         approval_service.experiment_repo.get_by_id = AsyncMock(return_value=mock_experiment)
 
         approval_service.approval_repo.count_approvals = AsyncMock(return_value=2)
@@ -77,7 +78,7 @@ class TestApprovalService:
         result = await approval_service.approve_experiment("exp_id", "appr_1")
 
         assert result.status == ApprovalStatus.APPROVED
-        assert mock_experiment.status == ExperimentStatus.APPROVED
+        assert mock_experiment.current_version.status == ExperimentStatus.APPROVED
         approval_service.experiment_repo.update.assert_called_once_with(mock_experiment)
 
     @pytest.mark.asyncio
