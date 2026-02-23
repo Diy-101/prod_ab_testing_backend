@@ -38,8 +38,8 @@ CREATE TABLE IF NOT EXISTS events (
     event_id String,
     decision_id String,
     event_type String,
-    experiment_id UInt32,
-    variant_id UInt32,
+    experiment_id String,
+    variant_id String,
     subject_id String,
     timestamp DateTime,
     properties String

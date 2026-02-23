@@ -1,4 +1,5 @@
 from celery import Celery
+from celery.schedules import crontab
 
 from app.core.config import settings
 
@@ -6,7 +7,7 @@ celery_app = Celery(
     "ab_platform",
     broker=str(settings.REDIS_URL),
     backend=str(settings.REDIS_URL),
-    include=["app.tasks.events"],
+    include=["app.tasks.guardrails"],
 )
 
 celery_app.conf.update(
@@ -17,3 +18,10 @@ celery_app.conf.update(
     enable_utc=True,
     broker_connection_retry_on_startup=True,
 )
+
+celery_app.conf.beat_schedule = {
+    "check-guardrails-every-10-minutes": {
+        "task": "check_all_guardrails",
+        "schedule": crontab(minute="*/10"),
+    },
+}
