@@ -13,7 +13,7 @@ class FakeResult:
 
 class FakeSession:
     def __init__(self, existing_names: set[str] | None = None, fail_execute: bool = False):
-        self.added = [] # type: ignore
+        self.added = []  # type: ignore
         self._exists = existing_names or set()
         self.fail_execute = fail_execute
 
@@ -71,7 +71,7 @@ async def test_seed_default_metrics_skips_existing(monkeypatch):
     async def execute_with_existing(_query):
         return FakeResult(next(exists_flags))
 
-    session.execute = execute_with_existing
+    session.execute = execute_with_existing  # type: ignore
 
     def _session_factory():
         return FakeSessionCtx(session)
