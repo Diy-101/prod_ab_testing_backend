@@ -3,7 +3,7 @@
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ApiHTTPException, ErrorCode
-from app.models.feature_flag import FeatureFlag
+from app.models.feature_flag import FeatureFlag, FlagValueType
 from app.repositories.feature_flag import FeatureFlagRepository
 from app.schemas.feature_flag import FeatureFlagCreate, FeatureFlagUpdate
 
@@ -42,6 +42,7 @@ class FeatureFlagService:
         flag = FeatureFlag(
             id=str(uuid4()),
             key=flag_data.key,
+            value_type=flag_data.value_type,
             default_value=flag_data.default_value,
             description=flag_data.description,
         )
@@ -115,11 +116,26 @@ class FeatureFlagService:
 
         # Обновление полей
         if flag_data.default_value is not None:
+            # Проверяем соответствие типа значения типу флага
+            if not self._matches_value_type(flag_data.default_value, flag.value_type):
+                raise ApiHTTPException(
+                    status_code=400,
+                    code=ErrorCode.BAD_REQUEST,
+                    message="default_value не соответствует типу флага",
+                )
             flag.default_value = flag_data.default_value
-        if flag_data.description is not None:
-            flag.description = flag_data.description
 
         return await self.flag_repo.update(flag)
+
+    @staticmethod
+    def _matches_value_type(value: str | int | float | bool, value_type: FlagValueType) -> bool:
+        if value_type == FlagValueType.STRING:
+            return isinstance(value, str)
+        if value_type == FlagValueType.BOOL:
+            return isinstance(value, bool)
+        if value_type == FlagValueType.NUMBER:
+            return isinstance(value, (int, float)) and not isinstance(value, bool)
+        return False
 
     async def delete_flag(self, flag_id: str) -> bool:
         """Удалить флаг.
