@@ -115,16 +115,16 @@ class ApprovalService:
 
         # Обновляем статус эксперимента при необходимости
         experiment = await self.experiment_repo.get_by_id(experiment_id)
-        if experiment:
+        if experiment and experiment.current_version:
             current_count = await self.approval_repo.count_approvals(experiment_id)
             _, min_required = await self.get_eligible_approvers(experiment.created_by_id)
 
             experiment.approval_count = current_count
             if (
                 current_count >= min_required
-                and experiment.status == ExperimentStatus.PENDING_APPROVAL
+                and experiment.current_version.status == ExperimentStatus.PENDING_APPROVAL
             ):
-                experiment.status = ExperimentStatus.APPROVED
+                experiment.current_version.status = ExperimentStatus.APPROVED
 
             await self.experiment_repo.update(experiment)
 
@@ -167,8 +167,49 @@ class ApprovalService:
 
         # Обновляем статус эксперимента при необходимости
         experiment = await self.experiment_repo.get_by_id(experiment_id)
-        if experiment and experiment.status == ExperimentStatus.PENDING_APPROVAL:
-            experiment.status = ExperimentStatus.REJECTED
+        if experiment and experiment.current_version:
+            if experiment.current_version.status == ExperimentStatus.PENDING_APPROVAL:
+                experiment.current_version.status = ExperimentStatus.REJECTED
+            await self.experiment_repo.update(experiment)
+
+        return updated_approval
+
+    async def request_changes(
+        self, experiment_id: str, approver_id: str, comment: str | None = None
+    ) -> Approval:
+        """Запросить доработки по эксперименту.
+
+        Возвращает эксперимент в статус DRAFT.
+        """
+        approval = await self.approval_repo.get_by_experiment_and_approver(
+            experiment_id, approver_id
+        )
+
+        if not approval:
+            raise ApiHTTPException(
+                status_code=404,
+                code=ErrorCode.APPROVAL_NOT_FOUND,
+                message="Запрос на одобрение не найден",
+            )
+
+        if approval.status != ApprovalStatus.PENDING:
+            raise ApiHTTPException(
+                status_code=400,
+                code=ErrorCode.APPROVAL_ALREADY_EXISTS,
+                message=f"Одобрение уже обработано: {approval.status.value}",
+            )
+
+        approval.status = ApprovalStatus.REJECTED
+        approval.comment = comment
+        updated_approval = await self.approval_repo.update(approval)
+
+        experiment = await self.experiment_repo.get_by_id(experiment_id)
+        if (
+            experiment
+            and experiment.current_version
+            and experiment.current_version.status == ExperimentStatus.PENDING_APPROVAL
+        ):
+            experiment.current_version.status = ExperimentStatus.DRAFT
             await self.experiment_repo.update(experiment)
 
         return updated_approval
