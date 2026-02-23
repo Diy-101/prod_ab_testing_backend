@@ -1,24 +1,36 @@
-.PHONY: help install dev test lint format typecheck check clean docker-build docker-up docker-down docker-logs health
+.PHONY: help install dev test lint format typecheck check clean docker-build docker-up docker-down docker-logs health ensure-venv
 
 BLUE=\033[0;34m
 GREEN=\033[0;32m
 RED=\033[0;31m
 NC=\033[0m
 
+VENV_BIN=.venv/bin
+PYTHON=$(VENV_BIN)/python
+PIP=$(VENV_BIN)/pip
+UVICORN=$(VENV_BIN)/uvicorn
+PYTEST=$(VENV_BIN)/pytest
+RUFF=$(VENV_BIN)/ruff
+BLACK=$(VENV_BIN)/black
+MYPY=$(VENV_BIN)/mypy
+
+ensure-venv:
+	@test -x "$(PYTHON)" || (echo "$(RED)✗ Виртуальное окружение .venv не найдено. Выполните: python3 -m venv .venv && make install$(NC)" && exit 1)
+
 help: ## Показать это сообщение
 	@echo "$(BLUE)Доступные команды:$(NC)"
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  $(GREEN)%-20s$(NC) %s\n", $$1, $$2}'
 
-install: ## Установить зависимости
+install: ensure-venv ## Установить зависимости
 	@echo "$(BLUE)Устанавливаю зависимости...$(NC)"
-	pip install --upgrade pip
-	pip install -r requirements.txt
+	$(PIP) install --upgrade pip
+	$(PIP) install -r requirements.txt
 
-dev: ## Запустить в режиме разработки (локально)
+dev: ensure-venv ## Запустить в режиме разработки (локально)
 	@echo "$(BLUE)Запускаю сервер в режиме разработки...$(NC)"
-	uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+	$(UVICORN) app.main:app --reload --host 0.0.0.0 --port 8000
 
-test: ## Запустить тесты
+test: ensure-venv ## Запустить тесты
 	@echo "$(BLUE)Поднимаю тестовую БД...$(NC)"
 	docker compose up test-db -d --wait
 	@echo "$(BLUE)Поднимаю Redis...$(NC)"
@@ -26,23 +38,23 @@ test: ## Запустить тесты
 	@echo "$(BLUE)Поднимаю ClickHouse...$(NC)"
 	docker compose up clickhouse -d --wait
 	@echo "$(BLUE)Запускаю тесты...$(NC)"
-	pytest $(filter-out $@,$(MAKECMDGOALS)) -v
+	$(PYTEST) $(filter-out $@,$(MAKECMDGOALS)) -v
 	@echo "$(BLUE)Останавливаю всё...$(NC)"
 	docker compose stop test-db
 	docker compose stop redis
 	docker compose stop clickhouse
 
-lint: ## Проверить код линтером
+lint: ensure-venv ## Проверить код линтером
 	@echo "$(BLUE)Проверяю код с помощью ruff...$(NC)"
-	ruff check app/ tests/
+	$(RUFF) check app/ tests/
 
-format: ## Отформатировать код
+format: ensure-venv ## Отформатировать код
 	@echo "$(BLUE)Форматирую код с помощью black...$(NC)"
-	black app/ tests/
+	$(BLACK) app/ tests/
 
-typecheck: ## Проверить типы с помощью mypy
+typecheck: ensure-venv ## Проверить типы с помощью mypy
 	@echo "$(BLUE)Проверяю типы...$(NC)"
-	mypy app/
+	$(MYPY) app/
 
 check: lint typecheck ## Запустить проверки
 	@echo "$(GREEN)✓ Все проверки пройдены!$(NC)"
@@ -63,7 +75,8 @@ docker-build: ## Собрать Docker образ
 
 docker-up: ## Запустить API
 	@echo "$(BLUE)Запускаю API...$(NC)"
-	docker compose up -d
+	docker compose down
+	docker compose up -d --force-recreate --build
 	@echo "$(GREEN)✓ API запущен$(NC)"
 
 docker-down: ## Остановить API
