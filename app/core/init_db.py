@@ -52,7 +52,7 @@ async def seed_admin() -> None:
 
 
 async def seed_event_types() -> None:
-    """Создать базовые типы событий (например, exposure) при первом запуске."""
+    """Создать базовые типы событий при первом запуске."""
     async with AsyncSessionLocal() as session:
         existing = await session.execute(select(EventType).where(EventType.key == "exposure"))
         if existing.scalar_one_or_none():

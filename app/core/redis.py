@@ -9,11 +9,8 @@ async def get_redis() -> Redis:
     global _redis
 
     if _redis is None:
-        _redis = Redis(
-            host=settings.REDIS_HOST,
-            port=settings.REDIS_PORT,
-            db=settings.REDIS_DB,
-            password=settings.REDIS_PASSWORD,
+        _redis = Redis.from_url(
+            settings.REDIS_URL,
             decode_responses=True,
         )
 
