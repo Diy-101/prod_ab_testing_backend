@@ -9,6 +9,7 @@ from app.schemas.experiment import (
     ExperimentFinish,
     ExperimentResponse,
     ExperimentUpdate,
+    build_experiment_response,
 )
 from app.services.experiment_service import ExperimentService
 
@@ -27,7 +28,7 @@ async def create_experiment(
     """
     service = ExperimentService(db)
     experiment = await service.create_experiment(data, user.id)
-    return ExperimentResponse.model_validate(experiment)
+    return build_experiment_response(experiment)
 
 
 @router.get("", response_model=list[ExperimentResponse])
@@ -42,7 +43,7 @@ async def list_experiments(
     """
     service = ExperimentService(db)
     experiments = await service.list_experiments(flag_key=flag_key)
-    return [ExperimentResponse.model_validate(exp) for exp in experiments]
+    return [build_experiment_response(exp) for exp in experiments]
 
 
 @router.get("/{experiment_id}", response_model=ExperimentResponse)
@@ -57,7 +58,7 @@ async def get_experiment(
     """
     service = ExperimentService(db)
     experiment = await service.get_experiment(experiment_id)
-    return ExperimentResponse.model_validate(experiment)
+    return build_experiment_response(experiment)
 
 
 @router.put("/{experiment_id}", response_model=ExperimentResponse)
@@ -73,7 +74,7 @@ async def update_experiment(
     """
     service = ExperimentService(db)
     experiment = await service.update_experiment(experiment_id, user.id, data)
-    return ExperimentResponse.model_validate(experiment)
+    return build_experiment_response(experiment)
 
 
 @router.post("/{experiment_id}/submit", status_code=204)
