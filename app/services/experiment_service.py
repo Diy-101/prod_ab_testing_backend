@@ -1,11 +1,20 @@
 import uuid
 from datetime import datetime
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ApiHTTPException, ErrorCode
 from app.models import UserRole
-from app.models.experiment import Experiment, ExperimentHistory, Variant
+from app.models.experiment import (
+    Experiment,
+    ExperimentHistory,
+    ExperimentResolution,
+    ExperimentVersion,
+    Variant,
+)
+from app.models.feature_flag import FlagValueType
+from app.models.metric import Metric
 from app.repositories.experiment import ExperimentRepository
 from app.repositories.feature_flag import FeatureFlagRepository
 from app.repositories.user import UserRepository
@@ -19,12 +28,16 @@ from app.services.approval_service import ApprovalService
 
 ALLOWED_TRANSITIONS = {
     ExperimentStatus.DRAFT: {ExperimentStatus.PENDING_APPROVAL},
-    ExperimentStatus.PENDING_APPROVAL: {ExperimentStatus.APPROVED, ExperimentStatus.REJECTED},
+    ExperimentStatus.PENDING_APPROVAL: {
+        ExperimentStatus.APPROVED,
+        ExperimentStatus.REJECTED,
+        ExperimentStatus.DRAFT,  # запрос доработок
+    },
     ExperimentStatus.APPROVED: {ExperimentStatus.ACTIVE},
     ExperimentStatus.ACTIVE: {ExperimentStatus.PAUSED, ExperimentStatus.FINISHED},
     ExperimentStatus.PAUSED: {ExperimentStatus.ACTIVE, ExperimentStatus.FINISHED},
     ExperimentStatus.FINISHED: {ExperimentStatus.ARCHIVED},
-    ExperimentStatus.REJECTED: {ExperimentStatus.ARCHIVED},
+    ExperimentStatus.REJECTED: {ExperimentStatus.DRAFT, ExperimentStatus.ARCHIVED},
     ExperimentStatus.ARCHIVED: set(),
 }
 
@@ -39,24 +52,41 @@ class ExperimentService:
         self.approval_service = ApprovalService(db)
         self.user_repo = UserRepository(db)
 
-    def _transition(self, experiment: Experiment, target_status: ExperimentStatus) -> None:
+    def _transition(self, version: ExperimentVersion, target_status: ExperimentStatus) -> None:
         """Проверить и выполнить переход статуса эксперимента.
 
         Args:
-            experiment: Экземпляр эксперимента
+            version: Версия эксперимента
             target_status: Целевой статус для перехода
 
         Raises:
             ApiHTTPException: Если переход недопустим
         """
-        allowed = ALLOWED_TRANSITIONS.get(experiment.status, set())
+        allowed = ALLOWED_TRANSITIONS.get(version.status, set())
         if target_status not in allowed:
             raise ApiHTTPException(
                 status_code=409,
                 code=ErrorCode.EXPERIMENT_INVALID_STATUS_TRANSITION,
-                message=f"Недопустимый переход статуса: {experiment.status} -> {target_status}",
+                message=f"Недопустимый переход статуса: {version.status} -> {target_status}",
             )
-        experiment.status = target_status
+        version.status = target_status
+
+    async def _load_metrics_by_names(self, metric_names: list[str]) -> list[Metric]:
+        if not metric_names:
+            return []
+        result = await self.db.execute(select(Metric).where(Metric.name.in_(metric_names)))
+        metrics = list(result.scalars().all())
+        if len(metrics) != len(set(metric_names)):
+            found_names = {metric.name for metric in metrics}
+            missing = [
+                metric_name for metric_name in metric_names if metric_name not in found_names
+            ]
+            raise ApiHTTPException(
+                status_code=400,
+                code=ErrorCode.BAD_REQUEST,
+                message=f"Метрики не найдены: {', '.join(missing)}",
+            )
+        return metrics
 
     async def create_experiment(self, data: ExperimentCreate, creator_id: str) -> Experiment:
         """Создать новый эксперимент.
@@ -96,14 +126,12 @@ class ExperimentService:
                 message=f"Feature flag '{data.flag_key}' не найден",
             )
 
-        existing_experiments = await self.experiment_repo.list_all(flag_key=data.flag_key)
-        for exp in existing_experiments:
-            if exp.status not in (ExperimentStatus.FINISHED, ExperimentStatus.REJECTED):
-                raise ApiHTTPException(
-                    status_code=409,
-                    code=ErrorCode.BAD_REQUEST,
-                    message=f"Для флага '{data.flag_key}' уже существует эксперимент в статусе {exp.status}",
-                )
+        if await self.experiment_repo.has_active_for_flag(data.flag_key):
+            raise ApiHTTPException(
+                status_code=409,
+                code=ErrorCode.BAD_REQUEST,
+                message=f"Для флага '{data.flag_key}' уже есть активный или поставленный на паузу эксперимент",
+            )
 
         # 2. Проверить уникальность имен вариантов
         variant_names = [v.name for v in data.variants]
@@ -114,16 +142,7 @@ class ExperimentService:
                 message="Имена вариантов должны быть уникальными",
             )
 
-        # 3. Проверить сумму весов
-        total_weight = sum(v.weight for v in data.variants)
-        if total_weight != 100:
-            raise ApiHTTPException(
-                status_code=400,
-                code=ErrorCode.EXPERIMENT_WEIGHTS_INVALID,
-                message=f"Сумма весов вариантов должна быть 100, получено {total_weight}",
-            )
-
-        # 4. Проверить, что есть хотя бы один вариант
+        # 3. Проверить, что есть хотя бы один вариант
         if not data.variants:
             raise ApiHTTPException(
                 status_code=400,
@@ -131,7 +150,19 @@ class ExperimentService:
                 message="Эксперимент должен содержать варианты",
             )
 
-        # 4.1 Проверить ровно один контрольный вариант
+        # 4. Проверить сумму весов (должна совпадать с долей аудитории эксперимента)
+        total_weight = sum(v.weight for v in data.variants)
+        if total_weight != data.traffic_percentage:
+            raise ApiHTTPException(
+                status_code=400,
+                code=ErrorCode.EXPERIMENT_WEIGHTS_INVALID,
+                message=(
+                    "Сумма весов вариантов должна совпадать с долей аудитории эксперимента "
+                    f"({data.traffic_percentage}), получено {total_weight}"
+                ),
+            )
+
+        # 5. Проверить ровно один контрольный вариант
         control_count = sum(1 for v in data.variants if v.is_control)
         if control_count != 1:
             raise ApiHTTPException(
@@ -139,26 +170,69 @@ class ExperimentService:
                 code=ErrorCode.BAD_REQUEST,
                 message="Эксперимент должен содержать ровно один контрольный вариант (is_control=True)",
             )
+        # Проверяем, что значения вариантов соответствуют типу флага
+        for variant in data.variants:
+            if not self._matches_value_type(variant.value, flag.value_type):
+                raise ApiHTTPException(
+                    status_code=400,
+                    code=ErrorCode.BAD_REQUEST,
+                    message="Значение варианта не соответствует типу флага",
+                )
+        # Контрольный вариант должен совпадать с дефолтным значением флага
+        control_variant = next(v for v in data.variants if v.is_control)
+        if not self._values_equal_for_type(
+            control_variant.value, flag.default_value, flag.value_type
+        ):
+            raise ApiHTTPException(
+                status_code=400,
+                code=ErrorCode.BAD_REQUEST,
+                message="Контрольный вариант должен совпадать с дефолтным значением флага",
+            )
 
-        # 5. Создать эксперимент
+        # 6. Проверить целевую метрику
+        if not data.target_metrics or len(data.target_metrics) != 1:
+            raise ApiHTTPException(
+                status_code=400,
+                code=ErrorCode.BAD_REQUEST,
+                message="Необходимо указать ровно одну целевую метрику в target_metrics",
+            )
+
+        target_metric_name = data.target_metrics[0]
+        target_metric = (await self._load_metrics_by_names([target_metric_name]))[0]
+
+        other_metrics = await self._load_metrics_by_names(data.auxiliary_metrics or [])
+        stop_metrics = await self._load_metrics_by_names(data.stop_metrics or [])
+
+        # 7. Создать эксперимент (с первой версией)
         experiment = Experiment(
             id=str(uuid.uuid4()),
             name=data.name,
-            version=1,
             flag_key=data.flag_key,
-            traffic_percentage=data.traffic_percentage,
-            targeting_rules=data.targeting_rules,
-            target_metrics=data.target_metrics,
-            auxiliary_metrics=data.auxiliary_metrics,
-            salt=uuid.uuid4().hex,
             created_by_id=creator_id,
         )
 
-        # 6. Создать варианты
+        version = ExperimentVersion(
+            id=str(uuid.uuid4()),
+            experiment_id=experiment.id,
+            version=1,
+            status=ExperimentStatus.DRAFT,
+            traffic_percentage=data.traffic_percentage,
+            targeting_rules=data.targeting_rules.model_dump() if data.targeting_rules else None,
+            target_metric_id=target_metric.id,
+            salt=uuid.uuid4().hex,
+            created_by_id=creator_id,
+        )
+        # Add version to session before assigning many-to-many relations,
+        # otherwise SQLAlchemy emits SAWarning for back-populated collections.
+        self.db.add(version)
+        version.other_metrics = other_metrics
+        version.stop_metrics = stop_metrics
+
+        # 8. Создать варианты
         variants = [
             Variant(
                 id=str(uuid.uuid4()),
-                experiment_id=experiment.id,
+                experiment_version_id=version.id,
                 name=v.name,
                 value=v.value,
                 weight=v.weight,
@@ -166,30 +240,23 @@ class ExperimentService:
             )
             for v in data.variants
         ]
-        experiment.variants = variants
+        version.variants = variants
 
-        # Сохраняем в транзакции
-        await self.experiment_repo.create(experiment)
+        # Сохраняем в транзакции (важен порядок для FK на current_version_id)
+        self.db.add(experiment)
+        await self.db.flush()
 
-        # 7. Сохранить историю
-        config = {
-            "name": experiment.name,
-            "traffic_percentage": experiment.traffic_percentage,
-            "targeting_rules": experiment.targeting_rules,
-            "target_metrics": experiment.target_metrics,
-            "auxiliary_metrics": experiment.auxiliary_metrics,
-            "variants": [
-                {"name": v.name, "value": v.value, "weight": v.weight, "is_control": v.is_control}
-                for v in data.variants
-            ],
-        }
+        # Не трогаем коллекцию experiment.versions, чтобы не провоцировать lazy-load в async ORM.
+        experiment.current_version = version
+
+        # 9. Сохранить историю
         history = ExperimentHistory(
             experiment_id=experiment.id,
-            version=experiment.version,
-            config=config,
+            experiment_version_id=version.id,
         )
         self.db.add(history)
         await self.db.commit()
+        await self.db.refresh(experiment)
 
         return await self.get_experiment(experiment.id)
 
@@ -242,8 +309,15 @@ class ExperimentService:
             ApiHTTPException: Если эксперимент не в статусе DRAFT
         """
         experiment = await self.get_experiment(experiment_id)
+        current_version = experiment.current_version
+        if not current_version:
+            raise ApiHTTPException(
+                status_code=400,
+                code=ErrorCode.BAD_REQUEST,
+                message="У эксперимента отсутствует активная версия",
+            )
 
-        if experiment.status != ExperimentStatus.DRAFT:
+        if current_version.status != ExperimentStatus.DRAFT:
             raise ApiHTTPException(
                 status_code=400,
                 code=ErrorCode.BAD_REQUEST,
@@ -257,43 +331,130 @@ class ExperimentService:
                 message="У вас нет прав на обновление этого эксперимента",
             )
 
-        updated = False
+        updated_experiment = False
         if data.name is not None:
             experiment.name = data.name
-            updated = True
-        if data.traffic_percentage is not None:
-            experiment.traffic_percentage = data.traffic_percentage
-            updated = True
-        if data.targeting_rules is not None:
-            experiment.targeting_rules = data.targeting_rules
-            updated = True
-        if data.target_metrics is not None:
-            experiment.target_metrics = data.target_metrics
-            updated = True
-        if data.auxiliary_metrics is not None:
-            experiment.auxiliary_metrics = data.auxiliary_metrics
-            updated = True
+            updated_experiment = True
 
-        if updated:
-            experiment.version += 1
-            experiment = await self.experiment_repo.update(experiment)
+        version_update_requested = any(
+            [
+                data.traffic_percentage is not None,
+                data.targeting_rules is not None,
+                data.target_metrics is not None,
+                data.auxiliary_metrics is not None,
+                data.stop_metrics is not None,
+            ]
+        )
 
-            config = {
-                "name": experiment.name,
-                "traffic_percentage": experiment.traffic_percentage,
-                "targeting_rules": experiment.targeting_rules,
-                "target_metrics": experiment.target_metrics,
-                "auxiliary_metrics": experiment.auxiliary_metrics,
-            }
-            history = ExperimentHistory(
-                experiment_id=experiment.id,
-                version=experiment.version,
-                config=config,
+        if not version_update_requested:
+            if updated_experiment:
+                await self.experiment_repo.update(experiment)
+            return await self.get_experiment(experiment.id)
+
+        traffic_percentage = (
+            data.traffic_percentage
+            if data.traffic_percentage is not None
+            else current_version.traffic_percentage
+        )
+
+        total_weight = sum(v.weight for v in current_version.variants)
+        if total_weight != traffic_percentage:
+            raise ApiHTTPException(
+                status_code=400,
+                code=ErrorCode.EXPERIMENT_WEIGHTS_INVALID,
+                message=(
+                    "Сумма весов вариантов должна совпадать с долей аудитории эксперимента "
+                    f"({traffic_percentage}), получено {total_weight}"
+                ),
             )
-            self.db.add(history)
-            await self.db.commit()
+
+        targeting_rules = (
+            data.targeting_rules.model_dump()
+            if data.targeting_rules is not None
+            else current_version.targeting_rules
+        )
+
+        target_metric_id = current_version.target_metric_id
+        if data.target_metrics is not None:
+            if len(data.target_metrics) != 1:
+                raise ApiHTTPException(
+                    status_code=400,
+                    code=ErrorCode.BAD_REQUEST,
+                    message="Необходимо указать ровно одну целевую метрику в target_metrics",
+                )
+            target_metric_name = data.target_metrics[0]
+            target_metric = (await self._load_metrics_by_names([target_metric_name]))[0]
+            target_metric_id = target_metric.id
+
+        other_metrics = current_version.other_metrics
+        stop_metrics = current_version.stop_metrics
+        if data.auxiliary_metrics is not None:
+            other_metrics = await self._load_metrics_by_names(data.auxiliary_metrics)
+        if data.stop_metrics is not None:
+            stop_metrics = await self._load_metrics_by_names(data.stop_metrics)
+
+        new_version = ExperimentVersion(
+            id=str(uuid.uuid4()),
+            experiment_id=experiment.id,
+            version=current_version.version + 1,
+            status=ExperimentStatus.DRAFT,
+            traffic_percentage=traffic_percentage,
+            targeting_rules=targeting_rules,
+            target_metric_id=target_metric_id,
+            salt=uuid.uuid4().hex,
+            created_by_id=user_id,
+        )
+        new_version.other_metrics = other_metrics
+        new_version.stop_metrics = stop_metrics
+        new_version.variants = [
+            Variant(
+                id=str(uuid.uuid4()),
+                experiment_version_id=new_version.id,
+                name=v.name,
+                value=v.value,
+                weight=v.weight,
+                is_control=v.is_control,
+            )
+            for v in current_version.variants
+        ]
+
+        self.db.add(new_version)
+        experiment.current_version = new_version
+
+        await self.experiment_repo.update(experiment)
+
+        history = ExperimentHistory(
+            experiment_id=experiment.id,
+            experiment_version_id=new_version.id,
+        )
+        self.db.add(history)
+        await self.db.commit()
 
         return await self.get_experiment(experiment.id)
+
+    @staticmethod
+    def _matches_value_type(value: str | int | float | bool, value_type: FlagValueType) -> bool:
+        if value_type == FlagValueType.STRING:
+            return isinstance(value, str)
+        if value_type == FlagValueType.BOOL:
+            return isinstance(value, bool)
+        if value_type == FlagValueType.NUMBER:
+            return isinstance(value, (int, float)) and not isinstance(value, bool)
+        return False
+
+    @staticmethod
+    def _values_equal_for_type(
+        left: str | int | float | bool,
+        right: str | int | float | bool,
+        value_type: FlagValueType,
+    ) -> bool:
+        # Для числового типа сравниваем как float, чтобы 1 и 1.0 считались равными
+        if value_type == FlagValueType.NUMBER:
+            try:
+                return float(left) == float(right)
+            except (TypeError, ValueError):
+                return False
+        return left == right
 
     async def submit_for_review(self, experiment_id: str, experimenter_id: str) -> None:
         """Отправить эксперимент на ревью (из DRAFT в PENDING_APPROVAL).
@@ -306,9 +467,16 @@ class ExperimentService:
             ApiHTTPException: Если у эксперимента меньше двух вариантов
         """
         experiment = await self.get_experiment(experiment_id)
+        current_version = experiment.current_version
+        if not current_version:
+            raise ApiHTTPException(
+                status_code=400,
+                code=ErrorCode.BAD_REQUEST,
+                message="У эксперимента отсутствует активная версия",
+            )
 
         # Проверяем, что есть минимум 2 варианта для эксперимента (A/B тест минимум 2 группы)
-        if len(experiment.variants) < 2:
+        if len(current_version.variants) < 2:
             raise ApiHTTPException(
                 status_code=400,
                 code=ErrorCode.BAD_REQUEST,
@@ -323,7 +491,7 @@ class ExperimentService:
                 message="У вас нет прав на отправку этого эксперимента на ревью",
             )
 
-        self._transition(experiment, ExperimentStatus.PENDING_APPROVAL)
+        self._transition(current_version, ExperimentStatus.PENDING_APPROVAL)
         await self.experiment_repo.update(experiment)
 
         try:
@@ -331,7 +499,7 @@ class ExperimentService:
             await self.approval_service.request_approval(experiment_id, experimenter_id)
         except ApiHTTPException:
             # Откат статуса если не удалось создать запросы
-            experiment.status = ExperimentStatus.DRAFT
+            current_version.status = ExperimentStatus.DRAFT
             await self.experiment_repo.update(experiment)
             raise
 
@@ -363,12 +531,25 @@ class ExperimentService:
                 message=f"Пользователь '{user_id}' не найден",
             )
 
-        # 1.2 Проверяем статус эксперимента
-        if experiment.status != ExperimentStatus.APPROVED:
+        current_version = experiment.current_version
+        if not current_version:
             raise ApiHTTPException(
                 status_code=400,
                 code=ErrorCode.BAD_REQUEST,
-                message="Эксперимент должен быть в статусе APPROVED для запуска",
+                message="У эксперимента отсутствует активная версия",
+            )
+
+        # 1.2 Проверяем допустимость перехода статуса заранее, чтобы вернуть
+        # единый контракт ошибок для всех status-transition сценариев.
+        allowed = ALLOWED_TRANSITIONS.get(current_version.status, set())
+        if ExperimentStatus.ACTIVE not in allowed:
+            raise ApiHTTPException(
+                status_code=409,
+                code=ErrorCode.EXPERIMENT_INVALID_STATUS_TRANSITION,
+                message=(
+                    "Недопустимый переход статуса: "
+                    f"{current_version.status} -> {ExperimentStatus.ACTIVE}"
+                ),
             )
 
         # 1.3 Проверяем права пользователя на запуск
@@ -385,7 +566,7 @@ class ExperimentService:
         )
         if not is_enough:
             raise ApiHTTPException(
-                status_code=400,
+                status_code=409,
                 code=ErrorCode.INSUFFICIENT_APPROVALS,
                 message=f"Недостаточно одобрений для запуска ({current}/{required})",
             )
@@ -400,8 +581,8 @@ class ExperimentService:
                 message=f"Для флага '{experiment.flag_key}' уже есть активный эксперимент",
             )
 
-        self._transition(experiment, ExperimentStatus.ACTIVE)
-        experiment.started_at = datetime.utcnow()
+        self._transition(current_version, ExperimentStatus.ACTIVE)
+        current_version.started_at = datetime.utcnow()
         await self.experiment_repo.update(experiment)
 
     async def pause_experiment(self, experiment_id: str, user_id: str) -> None:
@@ -413,6 +594,13 @@ class ExperimentService:
         """
 
         experiment = await self.get_experiment(experiment_id)
+        current_version = experiment.current_version
+        if not current_version:
+            raise ApiHTTPException(
+                status_code=400,
+                code=ErrorCode.BAD_REQUEST,
+                message="У эксперимента отсутствует активная версия",
+            )
 
         if experiment.created_by_id != user_id:
             raise ApiHTTPException(
@@ -421,7 +609,7 @@ class ExperimentService:
                 message="У вас нет прав на приостановку этого эксперимента",
             )
 
-        self._transition(experiment, ExperimentStatus.PAUSED)
+        self._transition(current_version, ExperimentStatus.PAUSED)
         await self.experiment_repo.update(experiment)
 
     async def resume_experiment(self, experiment_id: str, user_id: str) -> None:
@@ -435,6 +623,13 @@ class ExperimentService:
             ApiHTTPException: Если уже есть другой активный эксперимент для этого флага
         """
         experiment = await self.get_experiment(experiment_id)
+        current_version = experiment.current_version
+        if not current_version:
+            raise ApiHTTPException(
+                status_code=400,
+                code=ErrorCode.BAD_REQUEST,
+                message="У эксперимента отсутствует активная версия",
+            )
 
         if experiment.created_by_id != user_id:
             raise ApiHTTPException(
@@ -453,7 +648,7 @@ class ExperimentService:
                 message=f"Для флага '{experiment.flag_key}' уже есть активный эксперимент",
             )
 
-        self._transition(experiment, ExperimentStatus.ACTIVE)
+        self._transition(current_version, ExperimentStatus.ACTIVE)
         await self.experiment_repo.update(experiment)
 
     async def finish_experiment(
@@ -467,6 +662,13 @@ class ExperimentService:
             finish_data: Данные о завершении (резолюция, победитель, комментарий)
         """
         experiment = await self.get_experiment(experiment_id)
+        current_version = experiment.current_version
+        if not current_version:
+            raise ApiHTTPException(
+                status_code=400,
+                code=ErrorCode.BAD_REQUEST,
+                message="У эксперимента отсутствует активная версия",
+            )
 
         if experiment.created_by_id != user_id:
             raise ApiHTTPException(
@@ -475,16 +677,45 @@ class ExperimentService:
                 message="У вас нет прав на завершение этого эксперимента",
             )
 
-        self._transition(experiment, ExperimentStatus.FINISHED)
-        experiment.finished_at = datetime.utcnow()
-        experiment.resolution = finish_data.resolution
-        experiment.winner_variant_id = finish_data.winner_variant_id
-        experiment.finish_comment = finish_data.finish_comment
+        if finish_data.resolution == ExperimentResolution.ROLLOUT_WINNER:
+            if not finish_data.winner_variant_id:
+                raise ApiHTTPException(
+                    status_code=400,
+                    code=ErrorCode.BAD_REQUEST,
+                    message="Для резолюции ROLLOUT_WINNER требуется winner_variant_id",
+                )
+            variant_ids = {v.id for v in current_version.variants}
+            if finish_data.winner_variant_id not in variant_ids:
+                raise ApiHTTPException(
+                    status_code=400,
+                    code=ErrorCode.BAD_REQUEST,
+                    message="winner_variant_id не принадлежит этому эксперименту",
+                )
+        else:
+            if finish_data.winner_variant_id is not None:
+                raise ApiHTTPException(
+                    status_code=400,
+                    code=ErrorCode.BAD_REQUEST,
+                    message="winner_variant_id допустим только при резолюции ROLLOUT_WINNER",
+                )
+
+        self._transition(current_version, ExperimentStatus.FINISHED)
+        current_version.finished_at = datetime.utcnow()
+        current_version.resolution = finish_data.resolution
+        current_version.winner_variant_id = finish_data.winner_variant_id
+        current_version.finish_comment = finish_data.finish_comment
         await self.experiment_repo.update(experiment)
 
     async def archive_experiment(self, experiment_id: str, user_id: str) -> None:
         """Архивировать эксперимент (перевод из FINISHED/REJECTED в ARCHIVED)."""
         experiment = await self.get_experiment(experiment_id)
+        current_version = experiment.current_version
+        if not current_version:
+            raise ApiHTTPException(
+                status_code=400,
+                code=ErrorCode.BAD_REQUEST,
+                message="У эксперимента отсутствует активная версия",
+            )
 
         if experiment.created_by_id != user_id:
             raise ApiHTTPException(
@@ -493,5 +724,5 @@ class ExperimentService:
                 message="У вас нет прав на архивацию этого эксперимента",
             )
 
-        self._transition(experiment, ExperimentStatus.ARCHIVED)
+        self._transition(current_version, ExperimentStatus.ARCHIVED)
         await self.experiment_repo.update(experiment)
