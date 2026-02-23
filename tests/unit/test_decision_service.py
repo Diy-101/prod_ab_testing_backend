@@ -10,14 +10,14 @@ from app.services.decision_service import DecisionService
 @pytest.fixture
 def decision_service():
     service = DecisionService(AsyncMock())
-    service.feature_flag_repository = SimpleNamespace(get_by_key=AsyncMock())
-    service.experiment_repository = SimpleNamespace(get_active_by_flag_key=AsyncMock())
+    service.feature_flag_repository = SimpleNamespace(get_by_key=AsyncMock())  # type: ignore
+    service.experiment_repository = SimpleNamespace(get_active_by_flag_key=AsyncMock())  # type: ignore
     service.decision_repository = SimpleNamespace(
         create=AsyncMock(),
         get_latest_decision=AsyncMock(),
         count_experiment_decisions_since=AsyncMock(return_value=0),
-    )
-    service.targeting_service = SimpleNamespace(matches_targeting=MagicMock(return_value=True))
+    )  # type: ignore
+    service.targeting_service = SimpleNamespace(matches_targeting=MagicMock(return_value=True))  # type: ignore
     return service
 
 
