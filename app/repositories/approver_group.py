@@ -18,3 +18,12 @@ class ApproverGroupRepository(BaseRepository[ApproverGroup]):
             .where(ApproverGroup.experimenter_id == experimenter_id)
         )
         return result.scalar_one_or_none()
+
+    async def get(self, group_id: str) -> ApproverGroup | None:
+        """Получить группу аппруверов по ID."""
+        result = await self.db.execute(
+            select(ApproverGroup)
+            .options(selectinload(ApproverGroup.approvers))
+            .where(ApproverGroup.id == group_id)
+        )
+        return result.scalar_one_or_none()

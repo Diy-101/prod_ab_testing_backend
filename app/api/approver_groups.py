@@ -4,17 +4,14 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import get_db
-from app.core.dependencies import get_current_active_admin
-from app.core.exceptions import ApiHTTPException, ErrorCode
-from app.models.approver_group import ApproverGroup
-from app.models.user import User
-from app.repositories.approver_group import ApproverGroupRepository
-from app.repositories.user import UserRepository
+from app.core.dependencies import get_current_active_admin, require_role
+from app.models.user import User, UserRole
 from app.schemas.approver_group import (
     ApproverGroupCreate,
     ApproverGroupResponse,
     ApproverGroupUpdate,
 )
+from app.services.approver_group_service import ApproverGroupService
 
 router = APIRouter(prefix="/approver-groups", tags=["Approver Groups"])
 
@@ -29,54 +26,26 @@ async def create_approver_group(
 
     Требуется роль: ADMIN
     """
-
-    group_repo = ApproverGroupRepository(db)
-    user_repo = UserRepository(db)
-
-    # Проверка на существование группы для этого экспериментатора
-    existing = await group_repo.get_by_experimenter_id(group_data.experimenter_id)
-    if existing:
-        raise ApiHTTPException(
-            status_code=400,
-            code=ErrorCode.APPROVER_GROUP_ALREADY_EXISTS,
-            message=f"Группа аппруверов для экспериментатора {group_data.experimenter_id} уже существует",
-        )
-
-    users = [await user_repo.get_by_id(id) for id in group_data.approver_ids]
-    if None in users or not users:
-        raise ApiHTTPException(
-            status_code=400,
-            code=ErrorCode.USER_NOT_FOUND,
-            message=f"Пользователи с ID {group_data.approver_ids} не найдены",
-        )
-
-    group = ApproverGroup(
-        experimenter_id=group_data.experimenter_id,
-        approvers=[],
-        min_approvals_required=group_data.min_approvals_required,
-    )
-
-    created_group = await group_repo.create(group)
+    approver_group_service = ApproverGroupService(db)
+    created_group = await approver_group_service.create_approver_group(group_data)
     return created_group
 
 
 @router.get("/{experimenter_id}", response_model=ApproverGroupResponse)
 async def get_approver_group(
     experimenter_id: str,
+    _: User = Depends(require_role(UserRole.VIEWER)),
     db: AsyncSession = Depends(get_db),
 ):
-    """Получить группу аппруверов для экспериментатора"""
-    group_repo = ApproverGroupRepository(db)
-    group = await group_repo.get_by_experimenter_id(experimenter_id)
+    """Получить группу аппруверов для экспериментатора
 
-    if not group:
-        raise ApiHTTPException(
-            status_code=404,
-            code=ErrorCode.APPROVER_GROUP_NOT_FOUND,
-            message=f"Группа аппруверов для экспериментатора {experimenter_id} не найдена",
-        )
-
-    return group
+    Требуется роль: VIEWER
+    """
+    approver_group_service = ApproverGroupService(db)
+    approver_group = await approver_group_service.get_approver_group_for_experimenter(
+        experimenter_id
+    )
+    return approver_group
 
 
 @router.patch("/{group_id}", response_model=ApproverGroupResponse)
@@ -90,29 +59,6 @@ async def update_approver_group(
 
     Требуется роль: ADMIN
     """
-    group_repo = ApproverGroupRepository(db)
-    user_repo = UserRepository(db)
-    group = await group_repo.get(group_id)
-
-    if not group:
-        raise ApiHTTPException(
-            status_code=404,
-            code=ErrorCode.APPROVER_GROUP_NOT_FOUND,
-            message=f"Группа аппруверов с ID {group_id} не найдена",
-        )
-
-    if group_data.approver_ids is not None:
-        users = [await user_repo.get_by_id(id) for id in group_data.approver_ids]
-        if None in users or not users:
-            raise ApiHTTPException(
-                status_code=400,
-                code=ErrorCode.USER_NOT_FOUND,
-                message=f"Пользователи с ID {group_data.approver_ids} не найдены",
-            )
-        else:
-            group.approvers = users  # type: ignore
-    if group_data.min_approvals_required is not None:
-        group.min_approvals_required = group_data.min_approvals_required
-
-    updated_group = await group_repo.update(group)
+    approver_group_service = ApproverGroupService(db)
+    updated_group = await approver_group_service.update_approver_group(group_id, group_data)
     return updated_group
