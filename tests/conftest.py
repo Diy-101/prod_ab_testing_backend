@@ -16,7 +16,7 @@ from app.models import Decision
 from app.models.approval import Approval, ApprovalStatus
 from app.models.approver_group import ApproverGroup
 from app.models.experiment import Experiment, ExperimentStatus
-from app.models.feature_flag import FeatureFlag
+from app.models.feature_flag import FeatureFlag, FlagValueType
 from app.models.user import User, UserRole
 from app.schemas.feature_flag import FeatureFlagCreate
 from app.services.approval_service import ApprovalService
@@ -61,6 +61,7 @@ def sample_flag_data() -> FeatureFlagCreate:
     """Фикстура-фабрика для тестовых данных флага."""
     return FeatureFlagCreate(
         key="test_feature",
+        value_type=FlagValueType.STRING,
         default_value="true",
         description="Test feature flag",
     )
