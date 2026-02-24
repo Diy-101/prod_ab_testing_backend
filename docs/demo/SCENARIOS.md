@@ -161,3 +161,32 @@
 | 90 | Negative Finish Without Winner | `400`, `code = BAD_REQUEST` |
 | 90 | Finish Active Experiment (Winner) | `204` |
 | 90 | Archive Finished Experiment | `204` |
+
+## 95 - Notifications Demo (Telegram/Slack)
+Prerequisite:
+- для Telegram: задать `notifyTelegramGroupChatId` (preferred) или `notifyTelegramChatId`;
+- для Slack: задать `notifySlackWebhookAlias` (или `notifySlackWebhookUrl`) и `notifyProvider=SLACK_WEBHOOK`.
+Важно для Telegram: это должен быть `chat_id` пользователя/группы, а не ID самого бота. Для личного чата пользователь должен сначала нажать `/start` у бота.
+
+| Flow | Scenario | Expected Result |
+|---|---|---|
+| 95 | N95 Init Context + Health | `200`, контекст и переменные N95 инициализированы |
+| 95 | N95 Login Admin | `200`, получен `adminToken` |
+| 95 | N95 Register Experimenter | `200`, создан пользователь роли `EXPERIMENTER` |
+| 95 | N95 Register Approver | `200`, создан пользователь роли `APPROVER` |
+| 95 | N95 Login Experimenter | `200`, получен `experimenterToken` |
+| 95 | N95 Login Approver | `200`, получен `approverToken` |
+| 95 | N95 List Metrics (Admin) + Pick Defaults | `200`, выбраны `target/aux/stop` метрики |
+| 95 | N95 Create Approver Group for Experimenter | `200`, настроена группа аппрува |
+| 95 | N95 Create Notification Channel (Telegram) | `201`, создан канал `TELEGRAM` или `SLACK_WEBHOOK` в зависимости от `notifyProvider` |
+| 95 | N95 Create Notification Rule (Experiment Paused -> Telegram) | `201`, создано активное catch-all правило (без фильтров) |
+| 95 | N95 Create Feature Flag | `201`, создан флаг для демо |
+| 95 | N95 Create Experiment Draft | `201`, эксперимент в статусе `DRAFT` |
+| 95 | N95 Submit Experiment for Approval | `204` |
+| 95 | N95 Get Pending Approvals (Approver) | `200`, approval на текущий эксперимент есть в списке |
+| 95 | N95 Approve Experiment | `200`, статус approval `APPROVED` |
+| 95 | N95 Launch Experiment | `204`, эксперимент активирован |
+| 95 | N95 Pause Experiment (Emit Notification Event) | `204`, сгенерировано событие `EXPERIMENT_PAUSED` |
+| 95 | N95 Check Notifications History (eventually SENT) | `200`, в history есть dispatch со статусом `SENT` |
+| 95 | N95 Cleanup: Delete Rule | `204` |
+| 95 | N95 Cleanup: Delete Channel | `204` |

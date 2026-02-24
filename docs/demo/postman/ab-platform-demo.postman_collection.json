@@ -24,6 +24,26 @@
     {
       "key": "defaultUserPassword",
       "value": "Passw0rd_123"
+    },
+    {
+      "key": "notifyTelegramGroupChatId",
+      "value": "1393376774"
+    },
+    {
+      "key": "notifyTelegramChatId",
+      "value": "1393376774"
+    },
+    {
+      "key": "notifySlackWebhookAlias",
+      "value": "demo"
+    },
+    {
+      "key": "notifySlackWebhookUrl",
+      "value": ""
+    },
+    {
+      "key": "notifyProvider",
+      "value": "SLACK_WEBHOOK"
     }
   ],
   "item": [
@@ -7112,6 +7132,724 @@
               }
             },
             "url": "{{baseUrl}}{{apiPrefix}}/decide"
+          }
+        }
+      ]
+    },
+    {
+      "name": "95 - Notifications Demo (Telegram/Slack)",
+      "item": [
+        {
+          "name": "N95 Init Context + Health",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('health status is 200', function () { pm.response.to.have.status(200); });",
+                  "var runId = String(Date.now());",
+                  "pm.collectionVariables.set('runId', runId);",
+                  "pm.collectionVariables.set('n95ExperimenterEmail', `n95_exp_${runId}@example.com`);",
+                  "pm.collectionVariables.set('n95ApproverEmail', `n95_appr_${runId}@example.com`);",
+                  "pm.collectionVariables.set('n95FlagKey', `n95_flag_${runId}`);",
+                  "pm.collectionVariables.set('n95FlagDefault', 'control');",
+                  "pm.collectionVariables.set('n95ExperimentName', `n95_exp_${runId}`);",
+                  "pm.collectionVariables.unset('n95ChannelId');",
+                  "pm.collectionVariables.unset('n95RuleId');",
+                  "pm.collectionVariables.unset('n95ExperimentId');",
+                  "pm.collectionVariables.unset('n95NotificationDispatchId');",
+                  "var provider = String(pm.collectionVariables.get('notifyProvider') || 'TELEGRAM').toUpperCase();",
+                  "var tgChatId = pm.collectionVariables.get('notifyTelegramGroupChatId') || pm.collectionVariables.get('notifyTelegramChatId');",
+                  "var slackDest = pm.collectionVariables.get('notifySlackWebhookUrl') || pm.collectionVariables.get('notifySlackWebhookAlias');",
+                  "if (provider === 'SLACK_WEBHOOK') {",
+                  "  pm.test('slack destination is configured', function () {",
+                  "    pm.expect(Boolean(slackDest), 'Set notifySlackWebhookAlias or notifySlackWebhookUrl in collection/environment').to.eql(true);",
+                  "  });",
+                  "  pm.collectionVariables.set('n95Provider', 'SLACK_WEBHOOK');",
+                  "  pm.collectionVariables.set('n95ChannelType', 'SLACK_WEBHOOK');",
+                  "  pm.collectionVariables.set('n95ChannelDestination', String(slackDest || ''));",
+                  "} else {",
+                  "  pm.test('telegram chat id is configured', function () {",
+                  "    pm.expect(Boolean(tgChatId), 'Set notifyTelegramGroupChatId (preferred) or notifyTelegramChatId in collection/environment').to.eql(true);",
+                  "  });",
+                  "  pm.collectionVariables.set('n95Provider', 'TELEGRAM');",
+                  "  pm.collectionVariables.set('n95ChannelType', 'TELEGRAM');",
+                  "  pm.collectionVariables.set('n95ChannelDestination', String(tgChatId || ''));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/health"
+          }
+        },
+        {
+          "name": "N95 Login Admin",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('login admin: 200', function () { pm.response.to.have.status(200); });",
+                  "var data = pm.response.json();",
+                  "pm.test('admin token exists', function () { pm.expect(data.access_token).to.be.a('string').and.not.empty; });",
+                  "pm.collectionVariables.set('adminToken', data.access_token);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}{{apiPrefix}}/auth/login",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{adminEmail}}\",\n  \"password\": \"{{adminPassword}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "N95 Register Experimenter",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('register experimenter: 200', function () { pm.response.to.have.status(200); });",
+                  "var data = pm.response.json();",
+                  "pm.collectionVariables.set('experimenterId', data.id);",
+                  "pm.test('role is EXPERIMENTER', function () { pm.expect(data.role).to.eql('EXPERIMENTER'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}{{apiPrefix}}/auth/register",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{n95ExperimenterEmail}}\",\n  \"password\": \"{{defaultUserPassword}}\",\n  \"role\": \"EXPERIMENTER\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "N95 Register Approver",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('register approver: 200', function () { pm.response.to.have.status(200); });",
+                  "var data = pm.response.json();",
+                  "pm.collectionVariables.set('approverId', data.id);",
+                  "pm.test('role is APPROVER', function () { pm.expect(data.role).to.eql('APPROVER'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}{{apiPrefix}}/auth/register",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{n95ApproverEmail}}\",\n  \"password\": \"{{defaultUserPassword}}\",\n  \"role\": \"APPROVER\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "N95 Login Experimenter",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('login experimenter: 200', function () { pm.response.to.have.status(200); });",
+                  "var data = pm.response.json();",
+                  "pm.collectionVariables.set('experimenterToken', data.access_token);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}{{apiPrefix}}/auth/login",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{n95ExperimenterEmail}}\",\n  \"password\": \"{{defaultUserPassword}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "N95 Login Approver",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('login approver: 200', function () { pm.response.to.have.status(200); });",
+                  "var data = pm.response.json();",
+                  "pm.collectionVariables.set('approverToken', data.access_token);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}{{apiPrefix}}/auth/login",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{n95ApproverEmail}}\",\n  \"password\": \"{{defaultUserPassword}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "N95 List Metrics (Admin) + Pick Defaults",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('list metrics: 200', function () { pm.response.to.have.status(200); });",
+                  "var data = pm.response.json();",
+                  "pm.test('metrics array not empty', function () { pm.expect(Array.isArray(data)).to.eql(true); pm.expect(data.length).to.be.greaterThan(0); });",
+                  "var names = data.map(m => m.name);",
+                  "var pick = (preferred, fallback) => names.includes(preferred) ? preferred : fallback;",
+                  "pm.collectionVariables.set('targetMetricName', pick('conversion_rate', names[0]));",
+                  "pm.collectionVariables.set('auxMetricName', pick('conversions', names[Math.min(1, names.length - 1)]));",
+                  "pm.collectionVariables.set('stopMetricName', pick('errors', names[Math.min(2, names.length - 1)]));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}{{apiPrefix}}/metrics",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
+            ]
+          }
+        },
+        {
+          "name": "N95 Create Approver Group for Experimenter",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('create approver group: 200', function () { pm.response.to.have.status(200); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}{{apiPrefix}}/approver-groups",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"experimenter_id\": \"{{experimenterId}}\",\n  \"approver_ids\": [\"{{approverId}}\"],\n  \"min_approvals_required\": 1\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "N95 Create Notification Channel (Telegram)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('create notification channel: 201', function () { pm.response.to.have.status(201); });",
+                  "var data = pm.response.json();",
+                  "pm.collectionVariables.set('n95ChannelId', data.id);",
+                  "pm.test('channel type matches configured provider', function () { pm.expect(data.channel_type).to.eql(pm.collectionVariables.get('n95ChannelType')); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}{{apiPrefix}}/notifications/channels",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"n95_{{n95Provider}}_{{runId}}\",\n  \"channel_type\": \"{{n95ChannelType}}\",\n  \"destination\": \"{{n95ChannelDestination}}\",\n  \"is_active\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "N95 Create Notification Rule (Experiment Paused -> Telegram)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('create notification rule: 201', function () { pm.response.to.have.status(201); });",
+                  "var data = pm.response.json();",
+                  "pm.collectionVariables.set('n95RuleId', data.id);",
+                  "pm.test('rule has channel', function () { pm.expect((data.channel_ids || []).includes(pm.collectionVariables.get('n95ChannelId'))).to.eql(true); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}{{apiPrefix}}/notifications/rules",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"n95_pause_rule_{{runId}}\",\n  \"is_active\": true,\n  \"source_type\": \"ALL\",\n  \"event_types\": [],\n  \"severities\": [],\n  \"metric_names\": [],\n  \"environments\": [],\n  \"dedup_window_seconds\": 600,\n  \"rate_limit_count\": 3,\n  \"rate_limit_window_seconds\": 900,\n  \"grouping_enabled\": true,\n  \"message_template\": \"[N95] {event_type} for experiment {experiment_id}\",\n  \"channel_ids\": [\"{{n95ChannelId}}\"]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "N95 Create Feature Flag",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('create flag: 201', function () { pm.response.to.have.status(201); });",
+                  "var data = pm.response.json();",
+                  "pm.collectionVariables.set('n95FlagId', data.id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}{{apiPrefix}}/flags",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{experimenterToken}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"key\": \"{{n95FlagKey}}\",\n  \"value_type\": \"string\",\n  \"default_value\": \"{{n95FlagDefault}}\",\n  \"description\": \"N95 notification demo flag\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "N95 Create Experiment Draft",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('create experiment: 201', function () { pm.response.to.have.status(201); });",
+                  "var data = pm.response.json();",
+                  "pm.collectionVariables.set('n95ExperimentId', data.id);",
+                  "pm.test('draft status', function () { pm.expect(data.current_version.status).to.eql('DRAFT'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}{{apiPrefix}}/experiments",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{experimenterToken}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"{{n95ExperimentName}}\",\n  \"flag_key\": \"{{n95FlagKey}}\",\n  \"traffic_percentage\": 100,\n  \"target_metrics\": [\"{{targetMetricName}}\"],\n  \"auxiliary_metrics\": [\"{{auxMetricName}}\"],\n  \"stop_metrics\": [\"{{stopMetricName}}\"],\n  \"variants\": [\n    {\n      \"name\": \"control\",\n      \"value\": \"{{n95FlagDefault}}\",\n      \"weight\": 50,\n      \"is_control\": true\n    },\n    {\n      \"name\": \"treatment\",\n      \"value\": \"n95_treatment_{{runId}}\",\n      \"weight\": 50,\n      \"is_control\": false\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "N95 Submit Experiment for Approval",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('submit experiment: 204', function () { pm.response.to.have.status(204); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}{{apiPrefix}}/experiments/{{n95ExperimentId}}/submit",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{experimenterToken}}"
+              }
+            ]
+          }
+        },
+        {
+          "name": "N95 Get Pending Approvals (Approver)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('pending approvals: 200', function () { pm.response.to.have.status(200); });",
+                  "var data = pm.response.json();",
+                  "pm.test('contains n95 experiment', function () {",
+                  "  var expId = pm.collectionVariables.get('n95ExperimentId');",
+                  "  pm.expect(data.some(a => a.experiment_id === expId)).to.eql(true);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}{{apiPrefix}}/approvals/pending",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{approverToken}}"
+              }
+            ]
+          }
+        },
+        {
+          "name": "N95 Approve Experiment",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('approve experiment: 200', function () { pm.response.to.have.status(200); });",
+                  "var data = pm.response.json();",
+                  "pm.test('approval status approved', function () { pm.expect(data.status).to.eql('APPROVED'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}{{apiPrefix}}/approvals/{{n95ExperimentId}}/approve",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{approverToken}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"comment\": \"N95 approve\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "N95 Launch Experiment",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('launch experiment: 204', function () { pm.response.to.have.status(204); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}{{apiPrefix}}/experiments/{{n95ExperimentId}}/launch",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{experimenterToken}}"
+              }
+            ]
+          }
+        },
+        {
+          "name": "N95 Pause Experiment (Emit Notification Event)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('pause experiment: 204', function () { pm.response.to.have.status(204); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}{{apiPrefix}}/experiments/{{n95ExperimentId}}/pause",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{experimenterToken}}"
+              }
+            ]
+          }
+        },
+        {
+          "name": "N95 Check Notifications History (eventually SENT)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('history endpoint: 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('pause notification is eventually SENT', function (done) {",
+                  "  var expId = pm.collectionVariables.get('n95ExperimentId');",
+                  "  var channelId = pm.collectionVariables.get('n95ChannelId');",
+                  "  var token = pm.collectionVariables.get('experimenterToken');",
+                  "  var base = pm.variables.replaceIn('{{baseUrl}}{{apiPrefix}}');",
+                  "  var attemptsMax = 12;",
+                  "  var delayMs = 1000;",
+                  "  var attempts = 0;",
+                  "",
+                  "  function check() {",
+                  "    attempts += 1;",
+                  "    pm.sendRequest({",
+                  "      url: base + '/notifications/history?event_type=EXPERIMENT_PAUSED&experiment_id=' + encodeURIComponent(expId),",
+                  "      method: 'GET',",
+                  "      header: { 'Authorization': 'Bearer ' + token }",
+                  "    }, function (err, res) {",
+                  "      if (err || !res || res.code !== 200) {",
+                  "        if (attempts >= attemptsMax) { pm.expect.fail('history endpoint is unavailable for polling (check token/role and API logs)'); done(); return; }",
+                  "        setTimeout(check, delayMs);",
+                  "        return;",
+                  "      }",
+                  "      var items = [];",
+                  "      try { items = (res.json().items || []); } catch (_) { items = []; }",
+                  "      var sent = items.find(it => it.channel_id === channelId && it.status === 'SENT');",
+                  "      if (sent) {",
+                  "        pm.collectionVariables.set('n95NotificationDispatchId', sent.id);",
+                  "        done();",
+                  "        return;",
+                  "      }",
+                  "      if (attempts >= attemptsMax) {",
+                  "        var statuses = items.map(it => it.status);",
+                  "        pm.expect(statuses, 'Expected SENT notification status').to.include('SENT');",
+                  "        done();",
+                  "        return;",
+                  "      }",
+                  "      setTimeout(check, delayMs);",
+                  "    });",
+                  "  }",
+                  "",
+                  "  check();",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}{{apiPrefix}}/notifications/history?event_type=EXPERIMENT_PAUSED&experiment_id={{n95ExperimentId}}",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{experimenterToken}}"
+              }
+            ]
+          }
+        },
+        {
+          "name": "N95 Cleanup: Delete Rule",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('delete rule: 204', function () { pm.response.to.have.status(204); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "url": "{{baseUrl}}{{apiPrefix}}/notifications/rules/{{n95RuleId}}",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
+            ]
+          }
+        },
+        {
+          "name": "N95 Cleanup: Delete Channel",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('delete channel: 204', function () { pm.response.to.have.status(204); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "url": "{{baseUrl}}{{apiPrefix}}/notifications/channels/{{n95ChannelId}}",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
+            ]
           }
         }
       ]

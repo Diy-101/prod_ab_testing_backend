@@ -1,6 +1,7 @@
 # A/B Platform
 
 - [Runbook запуска и проверки](./Runbook.md)
+- [Подробный гайд по Notification Platform](./Notifications.md)
 - [Пакет тестовых данных и сценариев демо](./demo/README.md)
   - [Сценарии](./demo/SCENARIOS.md)
   - [Postman коллекция](./demo/postman/ab-platform-demo.postman_collection.json)
@@ -21,7 +22,17 @@
 - [Матрица соответствия](#матрица-соответствия)
 - [Ключевые архитектурные решения](#ключевые-архитектурные-решения)
 - [Карта репозитория](#карта-репозитория)
+- [Notification Platform (MVP)](#notification-platform-mvp)
+- [Использование ИИ](#использование-ии)
 - [Ограничения](#ограничения)
+
+
+## Использование ИИ
+- Частично с использованием ИИ подготовлены материалы в `docs/`.
+- Частично с использованием ИИ подготовлены тесты в `tests/`.
+- Частично с использованием ИИ реализованы сервисы `event` и `decision` (`app/services/event_service.py`, `app/services/decision_service.py`).
+- Часть комментариев и `docstring` в кодовой базе также была подготовлена с помощью ИИ.
+- Финальная ответственность за корректность решений и кода остается за владельцем репозитория.
 
 
 ## C4 диаграммы
@@ -421,6 +432,7 @@ Runtime-метрики сервиса доступны через endpoint: `GET
 - `app/models` — ORM-модели (PostgreSQL).
 - `app/schemas` — Pydantic-схемы запросов/ответов.
 - `app/tasks` — периодические фоновые проверки.
+- `app/utils` — утилитарные модули (DSL, логирование, notification dispatcher/noise control).
 - `docs` — runbook, архитектура, матрица, демо-сценарии.
 - `tests/unit`, `tests/integration` — unit и интеграционные проверки.
 
@@ -443,6 +455,28 @@ Runtime-метрики сервиса доступны через endpoint: `GET
 - Главный сценарный справочник: `docs/demo/SCENARIOS.md`
 - Коллекция для воспроизведения: `docs/demo/postman/ab-platform-demo.postman_collection.json`
 - Отчеты прогона: `docs/demo/reports/*`
+
+## Notification Platform (MVP)
+- Подробная документация сервиса: `docs/Notifications.md`.
+- Контур доставки: `notification_events` (outbox) -> Celery task `dispatch_notification_event` -> канальные адаптеры (Slack Incoming Webhook, Telegram Bot API).
+- Конфигурация правил: CRUD в `GET/POST/PUT/DELETE /api/v1/notifications/rules` (только ADMIN).
+- Конфигурация каналов: CRUD в `GET/POST/PUT/DELETE /api/v1/notifications/channels` (только ADMIN).
+- История отправок и подавлений: `GET /api/v1/notifications/history` (VIEWER).
+- Шумоподавление:
+  - dedup по ключу события/правила/канала: `600s` (по умолчанию),
+  - rate limit: `3` сообщения за `900s` (по умолчанию),
+  - при превышении лимита формируется summary-сообщение по окну.
+- Secrets интеграций:
+  - `NOTIFY_SLACK_WEBHOOKS_JSON` — map alias -> webhook URL,
+  - `NOTIFY_TELEGRAM_BOT_TOKEN` — Bot token,
+  - секреты не хранятся в БД.
+  - пример: `NOTIFY_SLACK_WEBHOOKS_JSON={"demo":"https://hooks.slack.com/services/..."}`
+- MVP-события: lifecycle эксперимента, `GUARDRAIL_TRIGGERED`, `GUARDRAIL_ACTION_APPLIED`, ошибки `GUARDRAIL_CHECK_ERROR`, `EVENT_INGESTION_ERROR`, `DELIVERY_ERROR`.
+- Runtime-метрики сервиса не расширялись в рамках этой задачи.
+- Telegram troubleshooting:
+  - `destination` для `TELEGRAM` должен быть chat_id пользователя/группы, не ID бота;
+  - если Telegram API возвращает `403: bots can't send messages to bots`, указан ID бота;
+  - для личного чата пользователь должен предварительно написать боту (`/start`).
 
 ## Ограничения
 Раздел фиксирует текущие ограничения решения и где они проявляются в коде/демо.
