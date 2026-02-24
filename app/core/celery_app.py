@@ -10,7 +10,7 @@ celery_app = Celery(
     "ab_platform",
     broker=str(settings.REDIS_URL),
     backend=str(settings.REDIS_URL),
-    include=["app.tasks.guardrails"],
+    include=["app.tasks.guardrails", "app.tasks.notifications"],
 )
 
 celery_app.conf.update(

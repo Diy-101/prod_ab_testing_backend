@@ -33,6 +33,13 @@ class Settings(BaseSettings):
     LOG_LEVEL: str = "INFO"
     LOG_FILE_PATH: str = "./logs/app.log"
 
+    # Notifications
+    APP_ENV: str = "dev"
+    NOTIFY_SLACK_WEBHOOKS_JSON: str = "{}"
+    NOTIFY_TELEGRAM_BOT_TOKEN: str = ""
+    NOTIFY_HTTP_TIMEOUT_SECONDS: int = 5
+    NOTIFY_DELIVERY_MAX_RETRIES: int = 3
+
     model_config = SettingsConfigDict(
         env_file=".env", env_file_encoding="utf-8", case_sensitive=True
     )

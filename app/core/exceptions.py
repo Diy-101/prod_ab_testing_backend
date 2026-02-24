@@ -1,13 +1,14 @@
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime
 from enum import StrEnum
-import logging
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
+
 from app.utils.logging_utils import log_event
 
 if TYPE_CHECKING:
