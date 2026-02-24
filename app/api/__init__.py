@@ -9,6 +9,7 @@ from app.api.experiments import router as experiments_router
 from app.api.flags import router as flags_router
 from app.api.guardrails import router as guardrails_router
 from app.api.metrics import router as metrics_router
+from app.api.notifications import router as notifications_router
 from app.api.reports import router as reports_router
 from app.api.users import router as users_router
 
@@ -25,6 +26,7 @@ main_router.include_router(approver_groups_router)
 main_router.include_router(reports_router)
 main_router.include_router(guardrails_router)
 main_router.include_router(metrics_router)
+main_router.include_router(notifications_router)
 
 __all__ = [
     "main_router",
@@ -37,4 +39,5 @@ __all__ = [
     "events_router",
     "decide_router",
     "metrics_router",
+    "notifications_router",
 ]
