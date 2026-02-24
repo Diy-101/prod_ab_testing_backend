@@ -1,3 +1,4 @@
+import logging
 import uuid
 from datetime import datetime
 
@@ -15,6 +16,7 @@ from app.models.experiment import (
 )
 from app.models.feature_flag import FlagValueType
 from app.models.metric import Metric
+from app.models.notification_event import NotificationEventType, NotificationSeverity
 from app.repositories.experiment import ExperimentRepository
 from app.repositories.feature_flag import FeatureFlagRepository
 from app.repositories.user import UserRepository
@@ -25,6 +27,7 @@ from app.schemas.experiment import (
     ExperimentUpdate,
 )
 from app.services.approval_service import ApprovalService
+from app.services.notification_service import NotificationService
 
 ALLOWED_TRANSITIONS = {
     ExperimentStatus.DRAFT: {ExperimentStatus.PENDING_APPROVAL},
@@ -47,10 +50,34 @@ class ExperimentService:
 
     def __init__(self, db: AsyncSession):
         self.db = db
+        self.logger = logging.getLogger(__name__)
         self.experiment_repo = ExperimentRepository(db)
         self.flag_repo = FeatureFlagRepository(db)
         self.approval_service = ApprovalService(db)
         self.user_repo = UserRepository(db)
+        self.notification_service = NotificationService(db)
+
+    async def _emit_lifecycle_event(
+        self,
+        *,
+        event_type: NotificationEventType,
+        experiment: Experiment,
+        payload: dict[str, str] | None = None,
+    ) -> None:
+        try:
+            await self.notification_service.emit_event(
+                event_type=event_type,
+                severity=NotificationSeverity.INFO,
+                experiment_id=experiment.id,
+                flag_key=experiment.flag_key,
+                owner_id=experiment.created_by_id,
+                payload=payload or {},
+            )
+        except Exception:
+            self.logger.exception(
+                "Не удалось отправить lifecycle уведомление для experiment_id=%s",
+                experiment.id,
+            )
 
     def _transition(self, version: ExperimentVersion, target_status: ExperimentStatus) -> None:
         """Проверить и выполнить переход статуса эксперимента.
@@ -584,6 +611,11 @@ class ExperimentService:
         self._transition(current_version, ExperimentStatus.ACTIVE)
         current_version.started_at = datetime.utcnow()
         await self.experiment_repo.update(experiment)
+        await self._emit_lifecycle_event(
+            event_type=NotificationEventType.EXPERIMENT_STARTED,
+            experiment=experiment,
+            payload={"action": "launch"},
+        )
 
     async def pause_experiment(self, experiment_id: str, user_id: str) -> None:
         """Приостановить эксперимент (перевод из ACTIVE в PAUSED).
@@ -611,6 +643,11 @@ class ExperimentService:
 
         self._transition(current_version, ExperimentStatus.PAUSED)
         await self.experiment_repo.update(experiment)
+        await self._emit_lifecycle_event(
+            event_type=NotificationEventType.EXPERIMENT_PAUSED,
+            experiment=experiment,
+            payload={"action": "pause"},
+        )
 
     async def resume_experiment(self, experiment_id: str, user_id: str) -> None:
         """Возобновить эксперимент (перевод из PAUSED в ACTIVE).
@@ -650,6 +687,11 @@ class ExperimentService:
 
         self._transition(current_version, ExperimentStatus.ACTIVE)
         await self.experiment_repo.update(experiment)
+        await self._emit_lifecycle_event(
+            event_type=NotificationEventType.EXPERIMENT_RESUMED,
+            experiment=experiment,
+            payload={"action": "resume"},
+        )
 
     async def finish_experiment(
         self, experiment_id: str, user_id: str, finish_data: ExperimentFinish
@@ -705,6 +747,11 @@ class ExperimentService:
         current_version.winner_variant_id = finish_data.winner_variant_id
         current_version.finish_comment = finish_data.finish_comment
         await self.experiment_repo.update(experiment)
+        await self._emit_lifecycle_event(
+            event_type=NotificationEventType.EXPERIMENT_FINISHED,
+            experiment=experiment,
+            payload={"resolution": finish_data.resolution.value},
+        )
 
     async def archive_experiment(self, experiment_id: str, user_id: str) -> None:
         """Архивировать эксперимент (перевод из FINISHED/REJECTED в ARCHIVED)."""

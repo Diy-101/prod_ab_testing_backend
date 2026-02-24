@@ -1,8 +1,8 @@
 import json
+import logging
 from collections.abc import Awaitable
 from datetime import datetime, timedelta
 from inspect import isawaitable
-import logging
 from typing import Any, cast
 
 from sqlalchemy import select
@@ -14,6 +14,7 @@ from app.core.exceptions import ApiHTTPException, ErrorCode
 from app.core.redis import get_redis
 from app.models.decide import Decision
 from app.models.event_type import EventType
+from app.models.notification_event import NotificationEventType, NotificationSeverity
 from app.repositories.event_type import EventTypeRepository
 from app.schemas.event import (
     Event,
@@ -23,6 +24,7 @@ from app.schemas.event import (
     EventTypeResponse,
     EventTypeUpdate,
 )
+from app.services.notification_service import NotificationService
 from app.utils.logging_utils import log_event
 
 
@@ -55,7 +57,6 @@ class EventService:
         dedup_ttl = int(timedelta(days=7).total_seconds())
         pending_ttl = dedup_ttl
 
-        # Проверка дубликатов
         pipe = redis.pipeline()
         for ev in batch.events:
             pipe.set(f"event:{ev.event_id}", 1, ex=dedup_ttl, nx=True)
@@ -77,7 +78,6 @@ class EventService:
         if not new_events:
             return {"accepted": 0, "duplicates": duplicates, "rejected": 0, "errors": errors}
 
-        # Валидация типов событий
         event_type_keys = {ev.type for ev in new_events}
         async with AsyncSessionLocal() as session:
             result = await session.execute(
@@ -119,7 +119,6 @@ class EventService:
         if not filtered_events:
             return {"accepted": 0, "duplicates": duplicates, "rejected": rejected, "errors": errors}
 
-        # Валидация решений
         decision_ids = {ev.decision_id for ev in new_events if ev.decision_id}
         valid_decisions: dict[str, Decision] = {}
 
@@ -130,8 +129,8 @@ class EventService:
                 )
                 valid_decisions = {d.id: d for d in decision_result.scalars()}
 
-        # Подготовка строк
         rows: list[tuple[Any, ...]] = []
+        pending_keys_to_delete: set[str] = set()
         accepted = 0
 
         def _normalize_timestamp_for_clickhouse(ts: datetime) -> str:
@@ -178,11 +177,10 @@ class EventService:
 
             rows.append(_build_row(ev, decision, subject_id))
 
-            # если это exposure — выпускаем pending события
-            if event_type.is_exposure:
+            if event_type.is_exposure and pending_key not in pending_keys_to_delete:
                 pending = await _await_if_needed(redis.lrange(pending_key, 0, -1))
                 if pending:
-                    await redis.delete(pending_key)
+                    pending_keys_to_delete.add(pending_key)
                     for raw in pending:
                         try:
                             ev_dict = json.loads(raw)
@@ -207,11 +205,15 @@ class EventService:
 
             accepted += 1
 
-        # Вставка в ClickHouse
         if rows:
             try:
                 ch = await get_clickhouse()
                 await ch.execute("INSERT INTO events VALUES", *rows)
+                if pending_keys_to_delete:
+                    pending_cleanup = redis.pipeline()
+                    for pending_key in pending_keys_to_delete:
+                        pending_cleanup.delete(pending_key)
+                    await pending_cleanup.execute()
             except Exception:
                 log_event(
                     self.logger,
@@ -225,6 +227,42 @@ class EventService:
                 for ev in new_events:
                     rollback_pipe.delete(f"event:{ev.event_id}")
                 await rollback_pipe.execute()
+                try:
+                    failed_experiment_id = next(
+                        (
+                            decision.experiment_id
+                            for decision in valid_decisions.values()
+                            if decision.experiment_id
+                        ),
+                        None,
+                    )
+                    failed_flag_key = next(
+                        (
+                            decision.flag_key
+                            for decision in valid_decisions.values()
+                            if decision.flag_key
+                        ),
+                        None,
+                    )
+                    await NotificationService(self.db).emit_event(
+                        event_type=NotificationEventType.EVENT_INGESTION_ERROR,
+                        severity=NotificationSeverity.CRITICAL,
+                        experiment_id=failed_experiment_id,
+                        flag_key=failed_flag_key,
+                        payload={
+                            "rows_count": len(rows),
+                            "events_count": len(new_events),
+                            "error": "insert_clickhouse_failed",
+                        },
+                    )
+                except Exception:
+                    log_event(
+                        self.logger,
+                        level=logging.ERROR,
+                        event="notification.emit_failed",
+                        service="ab-api",
+                        exc_info=True,
+                    )
                 raise
         result = {
             "accepted": accepted,

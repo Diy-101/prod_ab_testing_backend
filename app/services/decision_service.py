@@ -1,7 +1,8 @@
 import hashlib
-from datetime import datetime, timedelta
 import logging
+from datetime import datetime, timedelta
 from types import SimpleNamespace
+from typing import Any
 from uuid import uuid4
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -18,7 +19,7 @@ from app.utils.logging_utils import log_event
 
 
 class DecisionService:
-    """Сервис для принятия решений. (К какой группе относить пользователя)"""
+    """Принятие решений по флагам для субъекта."""
 
     MAX_ACTIVE_EXPERIMENTS_PER_SUBJECT = 2
     COOLDOWN_DAYS = 7
@@ -33,13 +34,7 @@ class DecisionService:
         self.targeting_service = TargetingService()
 
     async def decide(self, request: DecideRequest) -> tuple[DecideResponse, int]:
-        """Принять решение для каждого флага из запроса.
-
-        Returns:
-            tuple: (DecideResponse, HTTP status code)
-                200 — все флаги обработаны успешно
-                207 — часть флагов завершилась ошибкой
-        """
+        """Вернуть решения по всем запрошенным флагам."""
         decisions: dict[str, FlagDecision] = {}
         errors: dict[str, FlagError] = {}
         log_event(
@@ -105,20 +100,7 @@ class DecisionService:
     async def _build_candidate(
         self, flag_key: str, subject_id: str, context: dict, cooldown_active: bool
     ) -> SimpleNamespace:
-        """Принять решение для одного флага.
-
-        Args:
-            flag_key: Ключ feature flag
-            subject_id: Идентификатор субъекта (пользователь, устройство и т.д.)
-            context: Контекст запроса для проверки targeting_rules (например, {"country": "RU"})
-
-        Returns:
-            FlagDecision: Принятое решение с value и decision_id
-
-        Raises:
-            ApiHTTPException: Если флаг с указанным ключом не найден
-        """
-        # 1. Загрузить флаг
+        """Собрать кандидата решения для одного флага."""
         flag = await self.feature_flag_repository.get_by_key(flag_key)
         if not flag:
             raise ApiHTTPException(
@@ -127,72 +109,26 @@ class DecisionService:
                 message=f"Флаг '{flag_key}' не найден",
             )
 
-        # 2. Найти активный эксперимент
         experiment = await self.experiment_repository.get_active_by_flag_key(flag_key)
         if cooldown_active:
-            return SimpleNamespace(
-                flag=flag,
-                is_default=True,
-                value=flag.default_value,
-                experiment_id=None,
-                variant_id=None,
-                salt=None,
-            )
+            return self._default_candidate(flag)
 
         if not experiment:
-            return SimpleNamespace(
-                flag=flag,
-                is_default=True,
-                value=flag.default_value,
-                experiment_id=None,
-                variant_id=None,
-                salt=None,
-            )
+            return self._default_candidate(flag)
 
         version = experiment.current_version
         if not version:
-            return SimpleNamespace(
-                flag=flag,
-                is_default=True,
-                value=flag.default_value,
-                experiment_id=None,
-                variant_id=None,
-                salt=None,
-            )
+            return self._default_candidate(flag)
 
-        # 3. Проверить targeting_rules
         if not self.targeting_service.matches_targeting(version.targeting_rules, context):
-            return SimpleNamespace(
-                flag=flag,
-                is_default=True,
-                value=flag.default_value,
-                experiment_id=None,
-                variant_id=None,
-                salt=None,
-            )
+            return self._default_candidate(flag)
 
-        # 4. Проверить попадание в трафик
         if not self._in_traffic(subject_id, version.salt, version.traffic_percentage):
-            return SimpleNamespace(
-                flag=flag,
-                is_default=True,
-                value=flag.default_value,
-                experiment_id=None,
-                variant_id=None,
-                salt=None,
-            )
+            return self._default_candidate(flag)
 
-        # 5. Детерминированно выбрать вариант по весам
         variant = self._pick_variant(subject_id, version.salt, version.variants)
         if not variant:
-            return SimpleNamespace(
-                flag=flag,
-                is_default=True,
-                value=flag.default_value,
-                experiment_id=None,
-                variant_id=None,
-                salt=None,
-            )
+            return self._default_candidate(flag)
 
         return SimpleNamespace(
             flag=flag,
@@ -201,6 +137,17 @@ class DecisionService:
             experiment_id=experiment.id,
             variant_id=variant.id,
             salt=version.salt,
+        )
+
+    @staticmethod
+    def _default_candidate(flag: Any) -> SimpleNamespace:
+        return SimpleNamespace(
+            flag=flag,
+            is_default=True,
+            value=flag.default_value,
+            experiment_id=None,
+            variant_id=None,
+            salt=None,
         )
 
     async def _save_decision(
@@ -251,18 +198,7 @@ class DecisionService:
 
     @staticmethod
     def _in_traffic(subject_id: str, salt: str, traffic_percentage: int) -> bool:
-        """Проверить, попадает ли пользователь в заданный процент трафика.
-
-        Детерминированно: один и тот же subject_id всегда даёт одинаковый bucket.
-
-        Args:
-            subject_id: Идентификатор субъекта
-            salt: Соль эксперимента для изоляции хэшей между экспериментами
-            traffic_percentage: Процент трафика (0–100)
-
-        Returns:
-            bool: True если пользователь попадает в трафик
-        """
+        """Проверить попадание в трафик по детерминированному хэшу."""
         if traffic_percentage >= 100:
             return True
         if traffic_percentage <= 0:
@@ -270,25 +206,12 @@ class DecisionService:
 
         raw = f"{subject_id}:{salt}:traffic".encode()
         hash_int = int(hashlib.md5(raw).hexdigest(), 16)
-        bucket = hash_int % 100  # 0..99
+        bucket = hash_int % 100
         return bucket < traffic_percentage
 
     @staticmethod
     def _pick_variant(subject_id: str, salt: str, variants: list[Variant]) -> Variant | None:
-        """Детерминированно выбрать вариант по весам.
-
-        Args:
-            subject_id: Идентификатор субъекта
-            salt: Соль эксперимента
-            variants: Список вариантов эксперимента с весами
-
-        Returns:
-            Variant | None: Выбранный вариант или None если список пустой
-
-        Example:
-            Варианты [weight=50, weight=50] → total=100
-            bucket 0..49 → вариант A, bucket 50..99 → вариант B
-        """
+        """Выбрать вариант по весам и детерминированному хэшу."""
         if not variants:
             return None
 

@@ -1,6 +1,6 @@
+import logging
 import re
 from datetime import UTC, datetime
-import logging
 from typing import Any, cast
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.clickhouse import get_clickhouse
 from app.core.exceptions import ApiHTTPException, ErrorCode
 from app.models.metric import Metric
+from app.models.notification_event import NotificationEventType, NotificationSeverity
 from app.models.user import UserRole
 from app.repositories.experiment import ExperimentRepository
 from app.repositories.user import UserRepository
@@ -21,6 +22,7 @@ from app.schemas.report import (
     ReportContext,
     VariantStats,
 )
+from app.services.notification_service import NotificationService
 from app.utils.logging_utils import log_event
 
 
@@ -30,6 +32,7 @@ class ReportService:
         self.logger = logging.getLogger(__name__)
         self.experiment_repo = ExperimentRepository(db)
         self.user_repo = UserRepository(db)
+        self.notification_service = NotificationService(db)
 
     async def generate_report(
         self,
@@ -387,6 +390,28 @@ class ReportService:
         ).strip()
 
         await self.experiment_repo.update(experiment)
+        try:
+            await self.notification_service.emit_event(
+                event_type=NotificationEventType.EXPERIMENT_FINISHED,
+                severity=NotificationSeverity.INFO,
+                experiment_id=experiment.id,
+                flag_key=experiment.flag_key,
+                owner_id=experiment.created_by_id,
+                payload={
+                    "resolution": request.resolution,
+                    "reason": request.reason,
+                    "by_user_id": user_id,
+                },
+            )
+        except Exception:
+            log_event(
+                self.logger,
+                level=logging.ERROR,
+                event="notification.emit_failed",
+                service="ab-api",
+                experiment_id=experiment.id,
+                exc_info=True,
+            )
 
         # Генерируем финальный отчет
         return await self.generate_report(experiment_id, "conversion")
