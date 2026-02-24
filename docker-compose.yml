@@ -13,7 +13,9 @@ services:
       clickhouse:
         condition: service_healthy
     env_file:
-      - .env.local
+      - .env
+    volumes:
+      - ./logs:/app/logs
     environment:
       - DATABASE_URL=postgresql+asyncpg://postgres:postgres@db:5432/lotty
       - REDIS_URL=redis://redis:6379/0
@@ -38,7 +40,9 @@ services:
       clickhouse:
         condition: service_healthy
     env_file:
-      - .env.local
+      - .env
+    volumes:
+      - ./logs:/app/logs
     environment:
       - DATABASE_URL=postgresql+asyncpg://postgres:postgres@db:5432/lotty
       - REDIS_URL=redis://redis:6379/0
