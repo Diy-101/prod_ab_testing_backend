@@ -1,6 +1,8 @@
 import asyncio
 import logging
+from collections.abc import Coroutine
 from datetime import datetime, timedelta
+from typing import Any
 
 from celery import shared_task
 from sqlalchemy import select
@@ -10,17 +12,29 @@ from app.models.experiment import Experiment, ExperimentStatus, ExperimentVersio
 from app.models.guardrail import GuardrailAction, GuardrailTrigger
 from app.models.metric import Metric, MetricType
 from app.models.notification import Notification, NotificationType
+from app.models.notification_event import NotificationEventType, NotificationSeverity
 from app.schemas.report import FinalizeExperimentRequest
 from app.services.guardrail_service import GuardrailService
+from app.services.notification_service import NotificationService
 from app.services.report_service import ReportService
 
 logger = logging.getLogger(__name__)
+_worker_loop: asyncio.AbstractEventLoop | None = None
+
+
+def _run_in_worker_loop(coro: Coroutine[Any, Any, Any]) -> Any:
+    global _worker_loop
+    if _worker_loop is None or _worker_loop.is_closed():
+        _worker_loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(_worker_loop)
+    return _worker_loop.run_until_complete(coro)
 
 
 async def check_guardrails_async() -> None:
     async with AsyncSessionLocal() as session:
         guardrail_service = GuardrailService(session)
         report_service = ReportService(session)
+        notification_service = NotificationService(session)
 
         # 1. Получаем все активные эксперименты
         result = await session.execute(
@@ -113,10 +127,37 @@ async def check_guardrails_async() -> None:
                     logger.info(
                         f"Создано уведомление {notification.id} для эксперимента {experiment.id}"
                     )
+                    await notification_service.emit_event(
+                        event_type=NotificationEventType.GUARDRAIL_TRIGGERED,
+                        severity=NotificationSeverity.CRITICAL,
+                        experiment_id=experiment.id,
+                        flag_key=experiment.flag_key,
+                        owner_id=experiment.created_by_id,
+                        metric_name=metric.name,
+                        payload={
+                            "guardrail_id": guardrail.id,
+                            "guardrail_trigger_id": trigger.id,
+                            "threshold": guardrail.threshold,
+                            "actual_value": actual_value,
+                            "action": guardrail.action.value,
+                        },
+                    )
 
                     if guardrail.action == GuardrailAction.PAUSE:
                         experiment.current_version.status = ExperimentStatus.PAUSED
                         await session.commit()
+                        await notification_service.emit_event(
+                            event_type=NotificationEventType.GUARDRAIL_ACTION_APPLIED,
+                            severity=NotificationSeverity.WARNING,
+                            experiment_id=experiment.id,
+                            flag_key=experiment.flag_key,
+                            owner_id=experiment.created_by_id,
+                            metric_name=metric.name,
+                            payload={
+                                "action": GuardrailAction.PAUSE.value,
+                                "guardrail_trigger_id": trigger.id,
+                            },
+                        )
                     elif guardrail.action == GuardrailAction.ROLLBACK:
                         req = FinalizeExperimentRequest(
                             resolution="rollback",
@@ -125,14 +166,52 @@ async def check_guardrails_async() -> None:
                         await report_service.finalize_experiment(
                             experiment_id=experiment.id, request=req, user_id="SYSTEM"
                         )
+                        await notification_service.emit_event(
+                            event_type=NotificationEventType.GUARDRAIL_ACTION_APPLIED,
+                            severity=NotificationSeverity.WARNING,
+                            experiment_id=experiment.id,
+                            flag_key=experiment.flag_key,
+                            owner_id=experiment.created_by_id,
+                            metric_name=metric.name,
+                            payload={
+                                "action": GuardrailAction.ROLLBACK.value,
+                                "guardrail_trigger_id": trigger.id,
+                            },
+                        )
+                    elif guardrail.action == GuardrailAction.ALERT:
+                        await notification_service.emit_event(
+                            event_type=NotificationEventType.GUARDRAIL_ACTION_APPLIED,
+                            severity=NotificationSeverity.INFO,
+                            experiment_id=experiment.id,
+                            flag_key=experiment.flag_key,
+                            owner_id=experiment.created_by_id,
+                            metric_name=metric.name,
+                            payload={
+                                "action": GuardrailAction.ALERT.value,
+                                "guardrail_trigger_id": trigger.id,
+                            },
+                        )
 
                     break
 
             except Exception as e:
-                logger.error(f"Ошибка при проверке guardrails для эксперимента {experiment.id}: {e}")
+                logger.error(
+                    f"Ошибка при проверке guardrails для эксперимента {experiment.id}: {e}"
+                )
+                try:
+                    await notification_service.emit_event(
+                        event_type=NotificationEventType.GUARDRAIL_CHECK_ERROR,
+                        severity=NotificationSeverity.WARNING,
+                        experiment_id=experiment.id,
+                        flag_key=experiment.flag_key,
+                        owner_id=experiment.created_by_id,
+                        payload={"error": str(e)},
+                    )
+                except Exception:
+                    logger.exception("Ошибка при отправке GUARDRAIL_CHECK_ERROR уведомления")
 
 
 @shared_task(name="check_all_guardrails")
 def check_all_guardrails() -> str:
-    asyncio.run(check_guardrails_async())
+    _run_in_worker_loop(check_guardrails_async())
     return "Guardrails checked"
