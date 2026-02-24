@@ -4,7 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.db import get_db
 from app.core.dependencies import require_role
 from app.models.user import User, UserRole
-from app.schemas.guardrail import GuardrailCreate, GuardrailResponse
+from app.schemas.guardrail import GuardrailCreate, GuardrailResponse, GuardrailTriggerResponse
 from app.services.guardrail_service import GuardrailService
 
 router = APIRouter(prefix="/guardrails", tags=["Guardrails"])
@@ -38,6 +38,32 @@ async def get_guardrails_for_experiment(
     Требуется роль: VIEWER
     """
     return await guardrail_service.get_by_experiment(experiment_id)
+
+
+@router.get("/triggers/experiment/{experiment_id}", response_model=list[GuardrailTriggerResponse])
+async def get_guardrail_triggers_for_experiment(
+    experiment_id: str,
+    guardrail_service: GuardrailService = Depends(get_guardrail_service),
+    _: User = Depends(require_role(UserRole.VIEWER)),
+):
+    """Получить историю срабатываний guardrail для эксперимента.
+
+    Требуется роль: VIEWER
+    """
+    return await guardrail_service.get_triggers_by_experiment(experiment_id)
+
+
+@router.post("/check-now", status_code=status.HTTP_200_OK)
+async def check_guardrails_now(
+    guardrail_service: GuardrailService = Depends(get_guardrail_service),
+    _: User = Depends(require_role(UserRole.ADMIN)),
+):
+    """Принудительно запустить проверку guardrail.
+
+    Требуется роль: ADMIN
+    """
+    await guardrail_service.check_now()
+    return {"status": "ok"}
 
 
 @router.delete("/{guardrail_id}", status_code=status.HTTP_204_NO_CONTENT)
