@@ -1,5 +1,6 @@
 import re
 from datetime import UTC, datetime
+import logging
 from typing import Any, cast
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -20,11 +21,13 @@ from app.schemas.report import (
     ReportContext,
     VariantStats,
 )
+from app.utils.logging_utils import log_event
 
 
 class ReportService:
     def __init__(self, db: AsyncSession):
         self.db = db
+        self.logger = logging.getLogger(__name__)
         self.experiment_repo = ExperimentRepository(db)
         self.user_repo = UserRepository(db)
 
@@ -35,6 +38,14 @@ class ReportService:
         start_date: datetime | None = None,
         end_date: datetime | None = None,
     ) -> ExperimentReport:
+        log_event(
+            self.logger,
+            level=logging.INFO,
+            event="report.generate_started",
+            service="ab-api",
+            experiment_id=experiment_id,
+            conversion_event_type=conversion_event_type,
+        )
         experiment = await self.experiment_repo.get_by_id(experiment_id)
         if not experiment:
             raise ApiHTTPException(
@@ -107,7 +118,7 @@ class ReportService:
             end_date,
         )
 
-        return ExperimentReport(
+        report = ExperimentReport(
             experiment_id=experiment_id,
             report_date=datetime.utcnow(),
             context=ReportContext(
@@ -120,6 +131,18 @@ class ReportService:
             variant_stats=variant_stats,
             metrics=metrics,
         )
+        log_event(
+            self.logger,
+            level=logging.INFO,
+            event="report.generate_completed",
+            service="ab-api",
+            experiment_id=experiment_id,
+            total_exposures=total_exposures,
+            total_conversions=total_conversions,
+            metrics_count=len(metrics),
+            variants_count=len(variant_stats),
+        )
+        return report
 
     async def _calculate_metrics(
         self,

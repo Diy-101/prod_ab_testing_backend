@@ -1,5 +1,6 @@
 import hashlib
 from datetime import datetime, timedelta
+import logging
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -13,6 +14,7 @@ from app.repositories.experiment import ExperimentRepository
 from app.repositories.feature_flag import FeatureFlagRepository
 from app.schemas.decide import DecideRequest, DecideResponse, FlagDecision
 from app.services.targeting_service import TargetingService
+from app.utils.logging_utils import log_event
 
 
 class DecisionService:
@@ -24,6 +26,7 @@ class DecisionService:
 
     def __init__(self, db: AsyncSession):
         self.db = db
+        self.logger = logging.getLogger(__name__)
         self.decision_repository = DecisionRepository(db)
         self.feature_flag_repository = FeatureFlagRepository(db)
         self.experiment_repository = ExperimentRepository(db)
@@ -39,6 +42,14 @@ class DecisionService:
         """
         decisions: dict[str, FlagDecision] = {}
         errors: dict[str, FlagError] = {}
+        log_event(
+            self.logger,
+            level=logging.INFO,
+            event="decide.request",
+            service="ab-api",
+            subject_id=request.subject_id,
+            flags_count=len(request.flags),
+        )
 
         cooldown_active = await self._is_in_cooldown(request.subject_id)
         candidates: dict[str, SimpleNamespace] = {}
@@ -79,6 +90,16 @@ class DecisionService:
             )
 
         status_code = 200 if not errors else 207
+        log_event(
+            self.logger,
+            level=logging.INFO,
+            event="decide.completed",
+            service="ab-api",
+            subject_id=request.subject_id,
+            status_code=status_code,
+            decisions_count=len(decisions),
+            errors_count=len(errors),
+        )
         return DecideResponse(decisions=decisions, errors=errors), status_code
 
     async def _build_candidate(

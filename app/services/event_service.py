@@ -2,6 +2,7 @@ import json
 from collections.abc import Awaitable
 from datetime import datetime, timedelta
 from inspect import isawaitable
+import logging
 from typing import Any, cast
 
 from sqlalchemy import select
@@ -22,6 +23,7 @@ from app.schemas.event import (
     EventTypeResponse,
     EventTypeUpdate,
 )
+from app.utils.logging_utils import log_event
 
 
 async def _await_if_needed[T](value: Awaitable[T] | T) -> T:
@@ -33,10 +35,18 @@ async def _await_if_needed[T](value: Awaitable[T] | T) -> T:
 class EventService:
     def __init__(self, db: AsyncSession):
         self.db = db
+        self.logger = logging.getLogger(__name__)
         self.event_type_repo = EventTypeRepository(db)
 
     async def flush_events(self, batch_data: dict[str, Any]) -> dict[str, Any]:
         batch = EventBatch.model_validate(batch_data)
+        log_event(
+            self.logger,
+            level=logging.INFO,
+            event="events.batch_received",
+            service="ab-api",
+            events_count=len(batch.events),
+        )
 
         if not batch.events:
             return {"accepted": 0, "duplicates": 0, "rejected": 0, "errors": []}
@@ -203,18 +213,36 @@ class EventService:
                 ch = await get_clickhouse()
                 await ch.execute("INSERT INTO events VALUES", *rows)
             except Exception:
+                log_event(
+                    self.logger,
+                    level=logging.ERROR,
+                    event="events.insert_clickhouse_failed",
+                    service="ab-api",
+                    rows_count=len(rows),
+                    exc_info=True,
+                )
                 rollback_pipe = redis.pipeline()
                 for ev in new_events:
                     rollback_pipe.delete(f"event:{ev.event_id}")
                 await rollback_pipe.execute()
                 raise
-
-        return {
+        result = {
             "accepted": accepted,
             "duplicates": duplicates,
             "rejected": rejected,
             "errors": errors,
         }
+        log_event(
+            self.logger,
+            level=logging.INFO,
+            event="events.batch_processed",
+            service="ab-api",
+            accepted=accepted,
+            duplicates=duplicates,
+            rejected=rejected,
+            errors_count=len(errors),
+        )
+        return result
 
     async def process_batch(self, batch: EventBatch) -> dict:
         batch_data = batch.model_dump(mode="json")
