@@ -31,3 +31,17 @@ class GuardrailResponse(GuardrailBase):
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class GuardrailTriggerResponse(BaseModel):
+    id: str
+    guardrail_id: str
+    experiment_id: str
+    metric_id: str
+    threshold: float
+    window_minutes: int
+    actual_value: float
+    action: GuardrailAction
+    triggered_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
