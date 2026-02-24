@@ -2,11 +2,13 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from enum import StrEnum
+import logging
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
+from app.utils.logging_utils import log_event
 
 if TYPE_CHECKING:
     from fastapi import FastAPI, Request
@@ -159,6 +161,7 @@ class ApproverGroupError(DomainError):
 
 
 # Exception Handlers
+logger = logging.getLogger(__name__)
 
 
 async def validation_exception_handler(request: Request, exc: RequestValidationError):
@@ -168,6 +171,14 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
     from fastapi.responses import JSONResponse
 
     errors = exc.errors()
+    log_event(
+        logger,
+        level=logging.WARNING,
+        event="request.validation_failed",
+        service="ab-api",
+        path=str(request.url.path),
+        errors_count=len(errors),
+    )
     is_parse_error = [
         err.get("type")
         for err in errors
@@ -254,6 +265,16 @@ async def http_exception_handler(request: Request, exc: ApiHTTPException):
             request.url.path,
         ),
         details=exc.api_details,
+    )
+    log_event(
+        logger,
+        level=logging.WARNING,
+        event="request.business_error",
+        service="ab-api",
+        path=str(request.url.path),
+        status_code=exc.status_code,
+        error_code=exc.api_code,
+        message=exc.api_message,
     )
     return JSONResponse(
         status_code=exc.status_code,

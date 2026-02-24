@@ -28,6 +28,11 @@ class Settings(BaseSettings):
     ADMIN_EMAIL: str = "admin@admin.com"
     ADMIN_PASSWORD: str = "admin123456"
 
+    # Logging
+    LOG: bool = True
+    LOG_LEVEL: str = "INFO"
+    LOG_FILE_PATH: str = "./logs/app.log"
+
     model_config = SettingsConfigDict(
         env_file=".env", env_file_encoding="utf-8", case_sensitive=True
     )
