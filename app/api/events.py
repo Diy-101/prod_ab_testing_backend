@@ -3,6 +3,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import get_db
 from app.core.dependencies import require_role
+from app.core.runtime_metrics import inc_runtime_metric
 from app.models.user import User, UserRole
 from app.schemas.event import EventBatch, EventTypeCreate, EventTypeResponse, EventTypeUpdate
 from app.services.event_service import EventService
@@ -23,7 +24,10 @@ async def process_events(
 
     Требуется роль: не требуется
     """
-    return await event_service.process_batch(batch)
+    result = await event_service.process_batch(batch)
+    inc_runtime_metric("events_batches_total", 1)
+    inc_runtime_metric("events_accepted_total", int(result.get("accepted", 0)))
+    return result
 
 
 @router.post("/types", response_model=EventTypeResponse, status_code=201)

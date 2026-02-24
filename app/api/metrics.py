@@ -3,6 +3,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import get_db
 from app.core.dependencies import require_role
+from app.core.runtime_metrics import get_runtime_metrics_snapshot
 from app.models.user import User, UserRole
 from app.schemas.metric import MetricCreate, MetricResponse, MetricUpdate
 from app.services.metric_service import MetricService
@@ -37,6 +38,17 @@ async def list_metrics(
     Требуется роль: ADMIN
     """
     return await service.get_all_metrics()
+
+
+@router.get("/runtime")
+async def runtime_metrics(
+    _: User = Depends(require_role(UserRole.VIEWER)),
+):
+    """Получить runtime-метрики API.
+
+    Требуется роль: VIEWER
+    """
+    return get_runtime_metrics_snapshot()
 
 
 @router.get("/{metric_id}", response_model=MetricResponse)

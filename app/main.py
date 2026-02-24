@@ -1,6 +1,7 @@
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi import Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
@@ -9,6 +10,8 @@ from app.core.clickhouse import close_clickhouse, get_clickhouse, init_clickhous
 from app.core.db import engine
 from app.core.exceptions import register_exception_handlers
 from app.core.init_db import init_db, seed_admin, seed_default_metrics, seed_event_types
+from app.core.runtime_metrics import inc_runtime_metric
+from app.utils.logging_utils import configure_logging
 
 
 @asynccontextmanager
@@ -16,7 +19,6 @@ async def lifespan(app: FastAPI):
     # Startup
     await init_db(engine)
     await init_clickhouse()
-    register_exception_handlers(app)
     await seed_admin()
     await seed_event_types()
     await seed_default_metrics()
@@ -26,6 +28,22 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="A/B_app", lifespan=lifespan)
+configure_logging()
+register_exception_handlers(app)
+
+
+@app.middleware("http")
+async def runtime_metrics_middleware(request: Request, call_next):
+    inc_runtime_metric("requests_total", 1)
+    try:
+        response = await call_next(request)
+    except Exception:
+        inc_runtime_metric("errors_total", 1)
+        raise
+    if response.status_code >= 400:
+        inc_runtime_metric("errors_total", 1)
+    return response
+
 
 app.include_router(main_router)
 

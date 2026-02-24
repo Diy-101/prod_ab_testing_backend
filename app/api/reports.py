@@ -5,6 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import get_db
 from app.core.dependencies import require_role
+from app.core.runtime_metrics import inc_runtime_metric
 from app.models.user import User, UserRole
 from app.schemas.report import ExperimentReport, FinalizeExperimentRequest
 from app.services.report_service import ReportService
@@ -30,12 +31,14 @@ async def get_experiment_report(
 
     Требуется роль: VIEWER
     """
-    return await report_service.generate_report(
+    report = await report_service.generate_report(
         experiment_id=experiment_id,
         conversion_event_type=conversion_event_type,
         start_date=start_date,
         end_date=end_date,
     )
+    inc_runtime_metric("reports_generated_total", 1)
+    return report
 
 
 @router.post("/experiments/{experiment_id}/finalize", response_model=ExperimentReport)
@@ -50,6 +53,8 @@ async def finalize_experiment(
 
     Требуется роль: EXPERIMENTER
     """
-    return await report_service.finalize_experiment(
+    report = await report_service.finalize_experiment(
         experiment_id=experiment_id, request=request, user_id=user.id
     )
+    inc_runtime_metric("report_finalizations_total", 1)
+    return report
